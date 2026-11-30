@@ -4,7 +4,7 @@ import { Provider } from 'react-redux';
 import { MemoryRouter } from 'react-router-dom';
 import { configureStore } from '@reduxjs/toolkit';
 import axios from 'axios';
-import cartReducer, { setPhoneNumber } from '../features/cart/cartSlice';
+import cartReducer, { setPhoneNumber, addToCart } from '../features/cart/cartSlice';
 import { createRepunchStore } from './RepunchCheckout';
 import CartDrawer from './CartDrawer';
 import RepunchOrdersPage from './RepunchOrdersPage';
@@ -114,3 +114,33 @@ test('a failed list load is visible and can be retried', async () => {
   await screen.findByText('#MA100');
   expect(screen.getByRole('button', { name: 'Repunch Order' }).disabled).toBe(false);
 });
+
+for (const repunch of [true, false]) {
+  test(`${repunch ? 'repunch' : 'normal'} customer fields apply the intended editing restrictions`, async () => {
+    const store = createRepunchStore(source);
+    store.dispatch(addToCart({ product: { id: 1, title: 'Test Product' }, variant: { id: 123, title: '1 Bottle', price: '1475' }, quantity: 1 }));
+    render(<Provider store={store}><CartDrawer closeDrawer={() => {}} {...(repunch ? { repunchSource: source } : {})} /></Provider>);
+    fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
+    for (const label of ['Enter Mobile Number', 'Full Name', 'Phone']) {
+      expect(screen.getByLabelText(label).readOnly).toBe(repunch);
+    }
+    expect(screen.getByRole('button', { name: 'Check' }).disabled).toBe(repunch);
+    if (repunch) {
+      expect(screen.getByLabelText('Customer Name').value).toBe(source.customerName);
+      fireEvent.change(screen.getByLabelText('Full Name'), { target: { value: 'Different Customer' } });
+      fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '8888888888' } });
+      expect(store.getState().cart.newAddress.fullName).toBe(source.customerName);
+      expect(store.getState().cart.newAddress.phone).toBe(source.contactNumber);
+    } else {
+      fireEvent.change(screen.getByLabelText('Full Name'), { target: { value: 'Different Customer' } });
+      expect(store.getState().cart.newAddress.fullName).toBe('Different Customer');
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Reset checkout' }));
+    expect(store.getState().cart.phoneNumber).toBe(repunch ? source.contactNumber : '');
+    expect(store.getState().cart.customerName).toBe(repunch ? source.customerName : '');
+    if (repunch) {
+      expect(store.getState().cart.newAddress).toMatchObject({ fullName: source.customerName, phone: source.contactNumber });
+    }
+    await waitFor(() => expect(axios.get).toHaveBeenCalled());
+  });
+}

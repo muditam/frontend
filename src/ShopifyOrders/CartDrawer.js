@@ -173,6 +173,8 @@ const buttonStyle = {
 
 const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, onRepunchError }) => {
   const dispatch = useDispatch();
+  const repunchName = repunchSource?.customerName || repunchSource?.customerAddress?.name || "";
+  const repunchPhone = repunchSource?.contactNumber || repunchSource?.customerAddress?.phone || "";
   const checkoutApiOrigin = repunchSource ? API_ORIGIN : "https://muditamleads-14f32a10d7f7.herokuapp.com";
   const [repunchError, setRepunchError] = useState("");
   const [transactionIdError, setTransactionIdError] = useState("");
@@ -415,10 +417,10 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     }
     // Clear addresses & phone
     dispatch(setAddresses([]));
-    dispatch(setPhoneNumber(""));
+    dispatch(setPhoneNumber(repunchSource ? repunchPhone : ""));
     dispatch(setCustomerId(""));
-    dispatch(setCustomerName(""));
-    dispatch(setNewAddress({}));
+    dispatch(setCustomerName(repunchSource ? repunchName : ""));
+    dispatch(setNewAddress(repunchSource ? { fullName: repunchName, phone: repunchPhone } : {}));
     dispatch(setConfirmedAddress(null));
     dispatch(setAddressConfirmed(false));
     // Clear payment link & transaction
@@ -520,6 +522,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
 
   // ----- PHONE CHECK & ADDRESSES -----
   const handleCheckPhone = async () => {
+    if (repunchSource) return;
     try {
       setCustomerPromptMessage("");
       setCustomerPopupError("");
@@ -682,6 +685,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
 
   // Update new address form fields
   const handleNewAddressChange = (field, value) => {
+    if (repunchSource && ["fullName", "phone"].includes(field)) return;
     dispatch(setNewAddress({ [field]: value }));
   };
 
@@ -727,6 +731,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     } else {
       finalAddr = { ...newAddress, valid: true };
     }
+    if (repunchSource) finalAddr = { ...finalAddr, fullName: repunchName, phone: repunchPhone };
     dispatch(setConfirmedAddress(finalAddr));
     dispatch(setAddressConfirmed(true));
   };
@@ -738,6 +743,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
   };
 
   const handleChangeEditAddress = (field, value) => {
+    if (repunchSource && ["fullName", "phone"].includes(field)) return;
     setEditAddressData((prev) => ({ ...prev, [field]: value }));
   };
 
@@ -1224,6 +1230,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
           <IconButton
             size="small"
             color="error"
+            aria-label="Reset checkout"
             onClick={handleResetAll}
             disabled={Boolean(repunchSource) && isOrderLoading}
             sx={{ ml: 1 }}
@@ -1705,13 +1712,15 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
               <Typography variant="h6" sx={{ mb: 2 }}>
                 Payment Options
               </Typography>
+              {repunchSource && <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Customer name and phone are locked to the original RTO order.</Typography>}
               <Box sx={{ display: "flex", mb: 2 }}>
                 <TextField
                   label="Enter Mobile Number"
+                  InputProps={{ readOnly: Boolean(repunchSource) }}
                   variant="outlined"
                   value={phoneNumber}
                   onChange={(e) =>
-                    dispatch(
+                    !repunchSource && dispatch(
                       setPhoneNumber(e.target.value)
                     )
                   }
@@ -1721,6 +1730,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                 <Button
                   variant="contained"
                   onClick={handleCheckPhone}
+                  disabled={Boolean(repunchSource)}
                   sx={buttonStyle}
                 >
                   Check
@@ -1741,7 +1751,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                 </Box>
               )}
 
-              {customerId && customerName && (
+              {(customerId || repunchSource) && customerName && (
                 <Box sx={{ mb: 2 }}>
                   <TextField
                     label="Customer Name"
@@ -1926,6 +1936,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                             fullWidth
                             size="small"
                             margin="dense"
+                            InputProps={{ readOnly: Boolean(repunchSource) }}
                             value={editAddressData.fullName || ""}
                             onChange={(e) => handleChangeEditAddress("fullName", e.target.value)}
                           />
@@ -1934,6 +1945,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                             fullWidth
                             size="small"
                             margin="dense"
+                            InputProps={{ readOnly: Boolean(repunchSource) }}
                             value={editAddressData.phone || ""}
                             onChange={(e) => handleChangeEditAddress("phone", e.target.value)}
                           />
@@ -1942,7 +1954,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                             fullWidth
                             size="small"
                             margin="dense"
-                            value={editAddressData.address1 || ""}
+                                    value={editAddressData.address1 || ""}
                             onChange={(e) => handleChangeEditAddress("address1", e.target.value)}
                           />
                           <TextField
@@ -1950,7 +1962,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                             fullWidth
                             size="small"
                             margin="dense"
-                            value={editAddressData.address2 || ""}
+                                    value={editAddressData.address2 || ""}
                             onChange={(e) => handleChangeEditAddress("address2", e.target.value)}
                           />
                           <TextField
@@ -1958,14 +1970,14 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                             fullWidth
                             size="small"
                             margin="dense"
-                            value={editAddressData.city || ""}
+                                    value={editAddressData.city || ""}
                             onChange={(e) => handleChangeEditAddress("city", e.target.value)}
                           />
                           <Select
                             fullWidth
                             size="small"
                             margin="dense"
-                            value={editAddressData.state || ""}
+                                    value={editAddressData.state || ""}
                             onChange={(e) =>
                               handleChangeEditAddress("state", e.target.value)
                             }
@@ -1983,7 +1995,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                             fullWidth
                             size="small"
                             margin="dense"
-                            value={editAddressData.pincode || ""}
+                                    value={editAddressData.pincode || ""}
                             onChange={(e) =>
                               handleChangeEditAddress("pincode", e.target.value)
                             }
@@ -1993,7 +2005,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                             fullWidth
                             size="small"
                             margin="dense"
-                            value={editAddressData.country || ""}
+                                    value={editAddressData.country || ""}
                             onChange={(e) =>
                               handleChangeEditAddress("country", e.target.value)
                             }
@@ -2064,6 +2076,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                   <FormControlLabel
                     control={
                       <Checkbox
+                        disabled={Boolean(repunchSource)}
                         checked={copyNamePhoneChecked}
                         onChange={(e) => setCopyNamePhoneChecked(e.target.checked)}
                       />
@@ -2075,6 +2088,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                     fullWidth
                     size="small"
                     margin="dense"
+                    InputProps={{ readOnly: Boolean(repunchSource) }}
                     value={newAddress.fullName || ""}
                     onChange={(e) => handleNewAddressChange("fullName", e.target.value)}
                   />
@@ -2083,6 +2097,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                     fullWidth
                     size="small"
                     margin="dense"
+                    InputProps={{ readOnly: Boolean(repunchSource) }}
                     value={newAddress.phone || ""}
                     onChange={(e) => handleNewAddressChange("phone", e.target.value)}
                   />
