@@ -125,22 +125,15 @@ for (const repunch of [true, false]) {
       expect(screen.getByLabelText(label).readOnly).toBe(repunch);
     }
     expect(screen.getByRole('button', { name: 'Check' }).disabled).toBe(repunch);
-    if (repunch) {
-      expect(screen.getByLabelText('Customer Name').value).toBe(source.customerName);
-      fireEvent.change(screen.getByLabelText('Full Name'), { target: { value: 'Different Customer' } });
-      fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '8888888888' } });
-      expect(store.getState().cart.newAddress.fullName).toBe(source.customerName);
-      expect(store.getState().cart.newAddress.phone).toBe(source.contactNumber);
-    } else {
-      fireEvent.change(screen.getByLabelText('Full Name'), { target: { value: 'Different Customer' } });
-      expect(store.getState().cart.newAddress.fullName).toBe('Different Customer');
-    }
+    expect(screen.queryByLabelText('Customer Name')?.value).toBe(repunch ? source.customerName : undefined);
+    fireEvent.change(screen.getByLabelText('Full Name'), { target: { value: 'Different Customer' } });
+    fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '8888888888' } });
+    expect(store.getState().cart.newAddress.fullName).toBe(repunch ? source.customerName : 'Different Customer');
+    expect(store.getState().cart.newAddress.phone).toBe(repunch ? source.contactNumber : '8888888888');
     fireEvent.click(screen.getByRole('button', { name: 'Reset checkout' }));
     expect(store.getState().cart.phoneNumber).toBe(repunch ? source.contactNumber : '');
     expect(store.getState().cart.customerName).toBe(repunch ? source.customerName : '');
-    if (repunch) {
-      expect(store.getState().cart.newAddress).toMatchObject({ fullName: source.customerName, phone: source.contactNumber });
-    }
+    expect(store.getState().cart.newAddress.fullName).toBe(repunch ? source.customerName : 'Different Customer');
     await waitFor(() => expect(axios.get).toHaveBeenCalled());
   });
 }
