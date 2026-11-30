@@ -95,21 +95,23 @@ export default function RepunchOrdersPage() {
         <TableContainer>
           <Table aria-label={history ? "Repunched orders" : "RTO orders"}>
             <TableHead><TableRow>
-              {(history ? ["Original RTO order", "Repunched order", "Customer / products", "Amount / payment", "Date / placed by", "Status"] : ["RTO order / date", "Customer / products", "Courier / AWB", "Amount", "Status / linked order", "Action"]).map((label) => <TableCell key={label} sx={{ fontWeight: 700, bgcolor: "#f1f5f9" }}>{label}</TableCell>)}
+              {(history ? ["Original RTO order", "Repunched order", "Customer / products", "Amount / payment", "Date", "Repunched by", "Status"] : ["RTO order / date", "Retention expert", "Customer / products", "Courier / AWB", "Amount", "Status / linked order", "Action"]).map((label) => <TableCell key={label} sx={{ fontWeight: 700, bgcolor: "#f1f5f9" }}>{label}</TableCell>)}
             </TableRow></TableHead>
             <TableBody>
-              {loading || rowsTab !== tab ? <TableRow><TableCell colSpan={6} align="center"><CircularProgress size={28} aria-label="Loading orders" /></TableCell></TableRow> : rows.length === 0 ? <TableRow><TableCell colSpan={6} align="center" sx={{ py: 6 }}>{error ? "Orders could not be loaded." : history ? "No repunched orders match these filters." : "No RTO orders match these filters."}</TableCell></TableRow> : rows.map((row) => history ? (
+              {loading || rowsTab !== tab ? <TableRow><TableCell colSpan={7} align="center"><CircularProgress size={28} aria-label="Loading orders" /></TableCell></TableRow> : rows.length === 0 ? <TableRow><TableCell colSpan={7} align="center" sx={{ py: 6 }}>{error ? "Orders could not be loaded." : history ? "No repunched orders match these filters." : "No RTO orders match these filters."}</TableCell></TableRow> : rows.map((row) => history ? (
                 <TableRow key={row._id}>
                   <TableCell><Typography fontWeight={700}>{row.originalOrder.orderName}</Typography><Typography variant="caption">{date(row.originalOrder.orderDate)} · {row.originalOrder.status}</Typography></TableCell>
                   <TableCell><Typography fontWeight={700}>{row.replacementOrder?.name || "Awaiting verification"}</Typography><Typography variant="caption">For {row.originalOrder.orderName}</Typography></TableCell>
                   <TableCell><Typography>{row.replacementOrder?.customerName || row.originalOrder.customerName || "—"}</Typography><Typography variant="body2">{row.replacementOrder?.contactNumber || row.originalOrder.contactNumber || "—"}</Typography><Typography variant="caption" color="text.secondary">{productsLabel(row.replacementOrder?.products || row.originalOrder.products)}</Typography></TableCell>
                   <TableCell>{money(row.replacementOrder?.amount)}<Typography variant="caption" display="block">{row.replacementOrder?.paymentMode || "—"}</Typography><Typography variant="caption" color="text.secondary">Original: {money(row.originalOrder.amount)}</Typography></TableCell>
-                  <TableCell>{date(row.displayDate)}<Typography variant="body2">{row.createdBy?.name || row.createdBy?.id || "—"}</Typography></TableCell>
+                  <TableCell>{date(row.displayDate)}</TableCell>
+                  <TableCell>{row.createdBy?.name || row.createdBy?.id || "—"}</TableCell>
                   <TableCell><Chip size="small" label={stateLabel(row.status)} color={row.status === "completed" ? "success" : "warning"} /><Typography variant="body2" mt={1}>{row.shipment?.[0]?.shipment_status || (row.status === "completed" ? "Shipment status pending" : "Check Shopify before any further action.")}</Typography>{row.shipment?.[0]?.tracking_number && <Typography variant="caption">{row.shipment[0].tracking_number}</Typography>}{row.lastError && <Typography variant="caption" color="error" display="block">{row.lastError}</Typography>}</TableCell>
                 </TableRow>
               ) : (
                 <TableRow key={row._id}>
                   <TableCell><Typography fontWeight={700}>{row.orderName}</Typography><Typography variant="body2" color="text.secondary">{date(row.displayDate)}</Typography></TableCell>
+                  <TableCell>{row.agentName || "—"}</TableCell>
                   <TableCell><Typography>{row.customerName || "—"}</Typography><Typography variant="body2">{row.contactNumber || "—"}</Typography><Typography variant="caption" color="text.secondary">{productsLabel(row.products)}</Typography></TableCell>
                   <TableCell>{row.courier || "—"}<Typography variant="body2">{row.trackingNumber || "—"}</Typography></TableCell>
                   <TableCell>{money(row.amount)}</TableCell>

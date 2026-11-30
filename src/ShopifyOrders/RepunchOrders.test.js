@@ -16,7 +16,7 @@ jest.mock('axios', () => {
 jest.mock('react-confetti', () => () => null);
 jest.mock('./OrderDetailsPopup', () => () => null);
 
-const source = { _id: 'shiptrack:19017263939894', orderName: '#MA100', customerName: 'RTO Customer', contactNumber: '9999999999', products: [], status: 'RTO Delivered', customerAddress: { address1: 'Test Road', city: 'Delhi', province: 'Delhi', zip: '110001' } };
+const source = { _id: 'shiptrack:19017263939894', orderName: '#MA100', customerName: 'RTO Customer', contactNumber: '9999999999', agentName: 'Sales Expert', products: [], status: 'RTO Delivered', customerAddress: { address1: 'Test Road', city: 'Delhi', province: 'Delhi', zip: '110001' } };
 const history = { _id: 'MA100', status: 'completed', originalOrder: { orderName: '#MA100', customerName: 'RTO Customer', amount: 1475, products: [] }, replacementOrder: { id: 2, name: '#MA101', amount: 1, paymentMode: 'COD' }, createdBy: { name: 'Ops Agent' } };
 
 beforeEach(() => {
@@ -88,6 +88,7 @@ test('RTO and repunched tabs show source/replacement links and prevent duplicate
   axios.get.mockImplementation((_url, config) => Promise.resolve({ data: { total: 1, data: config?.params?.tab === 'repunched' ? [history] : [{ ...source, repunch: { status: 'completed', replacementOrder: history.replacementOrder } }] } }));
   render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><RepunchOrdersPage /></MemoryRouter>);
   await screen.findByText('#MA100');
+  expect(screen.getByText('Sales Expert')).toBeTruthy();
   expect(screen.getByText('Repunched as #MA101')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Repunch Order' }).disabled).toBe(true);
   expect(axios.get.mock.calls[0][1].params.dateFrom).toBe('');
