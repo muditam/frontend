@@ -177,6 +177,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
   const repunchPhone = repunchSource?.contactNumber || repunchSource?.customerAddress?.phone || "";
   const checkoutApiOrigin = repunchSource ? API_ORIGIN : "https://muditamleads-14f32a10d7f7.herokuapp.com";
   const [repunchError, setRepunchError] = useState("");
+  const [repunchIdentityLoading, setRepunchIdentityLoading] = useState(Boolean(repunchSource));
   const [transactionIdError, setTransactionIdError] = useState("");
   const [repunchLocked, setRepunchLocked] = useState(false);
   const [prefillWarning, setPrefillWarning] = useState("");
@@ -271,6 +272,23 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     cart,
   });
   const orderLinkCustomerFingerprint = JSON.stringify({ phoneNumber, customerId, customerName });
+
+  useEffect(() => {
+    if (!repunchSource) return;
+    const controller = new AbortController();
+    setRepunchIdentityLoading(true);
+    axios.get(`${API_ORIGIN}/api/repunch-orders/${encodeURIComponent(repunchSource._id)}/customer-identity`, {
+      withCredentials: true,
+      signal: controller.signal,
+    }).then(({ data }) => {
+      if (!controller.signal.aborted) dispatch(setCustomerId(data.customerId || ""));
+    }).catch((error) => {
+      if (!controller.signal.aborted) setRepunchError(error.response?.data?.message || "Unable to verify the original Shopify customer.");
+    }).finally(() => {
+      if (!controller.signal.aborted) setRepunchIdentityLoading(false);
+    });
+    return () => controller.abort();
+  }, [dispatch, repunchSource]);
   const previousOrderLinkInputs = React.useRef("");
   const previousOrderLinkCustomer = React.useRef("");
 
@@ -972,12 +990,6 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
 
     try {
       if (repunchSource) {
-        // A prefilled RTO address can be confirmed without pressing Check.
-        // Resolve the existing customer before reusing normal order creation.
-        if (!orderData.customerId && phoneNumber) {
-          const customerResponse = await axios.get(`${checkoutApiOrigin}/api/shopify/customer`, { params: { phone: phoneNumber }, withCredentials: true });
-          if (customerResponse.data?.id) orderData.customerId = customerResponse.data.id;
-        }
         const response = await axios.post(`${API_ORIGIN}/api/repunch-orders/${repunchSource._id}`, orderData, { withCredentials: true });
         setRepunchLocked(true);
         onOrderCreated?.(response.data.order);
@@ -1766,7 +1778,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                   <TextField
                     label="Customer ID"
                     fullWidth
-                    value={customerId}
+                    value={repunchIdentityLoading ? "Checking original order…" : customerId}
                     InputProps={{
                       readOnly: true,
                     }}
@@ -2398,6 +2410,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                         disabled={
                           isOrderLoading ||
                           (Boolean(repunchSource) && (repunchLocked || !cart.length || Number(finalTotal) <= 0)) ||
+                          (Boolean(repunchSource) && repunchIdentityLoading) ||
                           !confirmedAddress ||
                           (isFutureOrder && !futureOrderDate) ||
                           (paymentMethod === "Prepaid" && transactionId.trim() === "") ||
