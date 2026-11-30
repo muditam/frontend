@@ -336,6 +336,8 @@ const RetentionLeads = () => {
   const [colorMenuIdx, setColorMenuIdx] = useState(null);
 
   const [shipmentStatusMap, setShipmentStatusMap] = useState({});
+  const [shipmentStatusesLoading, setShipmentStatusesLoading] = useState(false);
+  const shipmentStatusRequestRef = useRef(0);
 
   const [orderPopupOpen, setOrderPopupOpen] = useState(false);
   const [selectedLead, setSelectedLead] = useState(null);
@@ -644,11 +646,50 @@ const RetentionLeads = () => {
     setExpertNoteEdit(null);
   };
 
+  const fetchShiptrackStatuses = async (orders = []) => {
+    const requestId = shipmentStatusRequestRef.current + 1;
+    shipmentStatusRequestRef.current = requestId;
+    const orderRefs = orders
+      .map((order) => ({
+        sourceOrderId: String(order?.id || "").trim(),
+        orderName: String(order?.name || "").replace(/^#/, "").trim(),
+      }))
+      .filter((order) => order.sourceOrderId && order.orderName);
+
+    if (!orderRefs.length) {
+      setShipmentStatusMap({});
+      setShipmentStatusesLoading(false);
+      return;
+    }
+
+    setShipmentStatusesLoading(true);
+    try {
+      const response = await api.post("/api/shopify/orders/shipment-statuses", {
+        sourceOrderIds: orderRefs.map((order) => order.sourceOrderId),
+      });
+      const statusesByShopifyId = response.data?.statuses || {};
+      const statusMap = {};
+      for (const order of orderRefs) {
+        statusMap[order.orderName] = statusesByShopifyId[order.sourceOrderId]?.status || "N/A";
+      }
+      if (shipmentStatusRequestRef.current === requestId) setShipmentStatusMap(statusMap);
+    } catch (error) {
+      console.error("Failed to fetch shipment statuses from ShipTrack", error.response?.data || error.message);
+      if (shipmentStatusRequestRef.current === requestId) {
+        setShipmentStatusMap(Object.fromEntries(orderRefs.map((order) => [order.orderName, "N/A"])));
+      }
+    } finally {
+      if (shipmentStatusRequestRef.current === requestId) setShipmentStatusesLoading(false);
+    }
+  };
+
   const fetchShopifyDates = async (phoneNumber) => {
     try {
       const res = await api.get("/api/shopify/orders-dates", {
         params: { phoneNumber },
       });
+
+      const orders = res.data.orders || [];
 
       setShopifyDatesMap((prev) => ({
         ...prev,
@@ -656,29 +697,15 @@ const RetentionLeads = () => {
           firstOrderDate: res.data.firstOrderDate,
           lastOrderDate: res.data.lastOrderDate,
           totalSpend: res.data.totalSpend || 0,
-          orders: res.data.orders || [],
+          orders,
         },
       }));
 
-      const orderIds = (res.data.orders || []).map(order => order.name.replace(/^#/, ''));
-
-      if (orderIds.length > 0) {
-        const response = await axios.get(
-          `https://muditamleads-14f32a10d7f7.herokuapp.com/api/orders/by-order-ids`,
-          {
-            params: { order_ids: orderIds.join(',') }
-          }
-        );
-        const statusMap = {};
-        response.data.forEach((order) => {
-          statusMap[order.order_id] = order.shipment_status;
-        });
-        setShipmentStatusMap(statusMap);
-      } else {
-        setShipmentStatusMap({});
-      }
+      // Do not block Shopify history rendering on ShipTrack. The status request
+      // is one bounded batch and updates the already-open drawer when ready.
+      void fetchShiptrackStatuses(orders);
     } catch (err) {
-      console.error("Failed to fetch Shopify dates or shipment statuses", err);
+      console.error("Failed to fetch Shopify order history", err);
       setShopifyDatesMap((prev) => ({
         ...prev,
         [phoneNumber]: {
@@ -2358,7 +2385,10 @@ const RetentionLeads = () => {
                           if (!phone) return;
                           const cached = shopifyDatesMap[phone];
                           const hasOrders = Array.isArray(cached?.orders) && cached.orders.length > 0;
-                          if (hasOrders) return;
+                          if (hasOrders) {
+                            void fetchShiptrackStatuses(cached.orders);
+                            return;
+                          }
                           try {
                             setOrdersLoading(true);
                             await fetchShopifyDates(phone);
@@ -3028,7 +3058,15 @@ You can mark Lost only after 60 days.`);
                           const savedNoteDraft = noteEditInputs[order.id] ?? String(order.note || "");
                           const savingNote = savingNotes[order.id] || false;
                           const cleanOrderId = order.name.replace(/^#/, "").trim();
-                          const shipmentStatus = shipmentStatusMap[cleanOrderId] || "N/A";
+                          const hasShipmentStatus = Object.prototype.hasOwnProperty.call(
+                            shipmentStatusMap,
+                            cleanOrderId
+                          );
+                          const shipmentStatus = hasShipmentStatus
+                            ? shipmentStatusMap[cleanOrderId]
+                            : shipmentStatusesLoading
+                              ? "Loading..."
+                              : "N/A";
 
                           const handleNoteChange = (val) => {
                             setNoteInputs((prev) => {

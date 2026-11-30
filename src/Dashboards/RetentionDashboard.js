@@ -364,12 +364,17 @@ const RetentionAgentDashboard = () => {
    setLoadingShipment(true);
    try {
      const data = await getCachedData(
-       `retention-agent:shipment:${agentName}:${startDate}:${endDate}`,
+       `retention-agent:shipment:shiptrack-v1:${agentName}:${startDate}:${endDate}`,
        async () => {
-         const response = await axios.get(`${API_BASE}/api/shipment-summary`, {
+         const response = await axios.get(`${API_BASE}/api/retention-sales/shipment-summary/agent`, {
            params: { agentName, startDate, endDate },
          });
-         return response?.data;
+         return (Array.isArray(response?.data) ? response.data : []).map((row) => ({
+           label: row?.category || row?.label || "Not Available",
+           count: Number(row?.count || 0),
+           amount: Number(row?.totalAmount ?? row?.amount ?? 0),
+           percentage: row?.percentage || "0.00",
+         }));
        },
        DASHBOARD_CACHE_TTL_MS
      );
@@ -630,8 +635,8 @@ const RetentionAgentDashboard = () => {
  );
 
 
- const deliveredShipmentRow = shipmentSummary.find((row) =>
-   String(row?.label || "").toLowerCase().includes("deliver")
+ const deliveredShipmentRow = shipmentSummary.find(
+   (row) => String(row?.label || "").trim().toLowerCase() === "delivered"
  );
  const deliveredShipmentCount = Number(deliveredShipmentRow?.count || 0);
 
