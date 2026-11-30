@@ -62,11 +62,17 @@ function formatDateTime(value) {
 }
 
 function formatCurrency(value) {
+  const numericValue = Number(value || 0);
+  const amount = Number.isFinite(numericValue)
+    ? Math.round(numericValue * 100) / 100
+    : 0;
+
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(Number(value || 0));
+    minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(amount);
 }
 
 function productSummary(items = []) {
@@ -361,7 +367,10 @@ export default function FutureOrdersPage() {
                           onClick={() => {
                             setConfirmOrder(row);
                             setMarkAsPaid(false);
-                            setPaidTransactionId(String(row.transactionId || ""));
+                            // A saved transaction belongs to the earlier
+                            // partial advance. Settlement must always start
+                            // with a new reference.
+                            setPaidTransactionId("");
                           }}
                           sx={{ whiteSpace: "nowrap", textTransform: "none" }}
                         >
@@ -450,16 +459,23 @@ export default function FutureOrdersPage() {
                 }
               />
               {markAsPaid ? (
-                <TextField
-                  fullWidth
-                  size="small"
-                  sx={{ mt: 1 }}
-                  label="Transaction ID (optional)"
-                  value={paidTransactionId}
-                  disabled={Boolean(placingId)}
-                  onChange={(event) => setPaidTransactionId(event.target.value)}
-                  helperText="If blank, the order will be recorded as a manual paid order."
-                />
+                <Stack spacing={1} sx={{ mt: 1 }}>
+                  {String(confirmOrder?.paymentMode || "").toLowerCase() === "partial paid" && Number(confirmOrder?.partialPaidAmount || 0) > 0 ? (
+                    <Alert severity="info" variant="outlined">
+                      Advance received: {formatCurrency(confirmOrder.partialPaidAmount)}
+                      {confirmOrder.transactionId ? ` · ${confirmOrder.transactionId}` : ""}. Enter only the new settlement reference below.
+                    </Alert>
+                  ) : null}
+                  <TextField
+                    fullWidth
+                    size="small"
+                    label="Settlement transaction ID (optional)"
+                    value={paidTransactionId}
+                    disabled={Boolean(placingId)}
+                    onChange={(event) => setPaidTransactionId(event.target.value)}
+                    helperText="If blank, a new manual settlement reference will be generated."
+                  />
+                </Stack>
               ) : null}
             </Box>
           ) : null}
