@@ -180,7 +180,7 @@ const buttonStyle = {
 
 const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, onRepunchError }) => {
   const dispatch = useDispatch();
-  const checkoutApiOrigin = repunchSource ? API_ORIGIN : "https://muditamleads-14f32a10d7f7.herokuapp.com";
+  const checkoutApiOrigin = API_ORIGIN;
   const [repunchError, setRepunchError] = useState("");
   const [repunchIdentityLoading, setRepunchIdentityLoading] = useState(Boolean(repunchSource));
   const [transactionIdError, setTransactionIdError] = useState("");
@@ -220,6 +220,8 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
   const [customerPromptMessage, setCustomerPromptMessage] = useState("");
   const [customerPopupError, setCustomerPopupError] = useState("");
   const [addressFetchMessage, setAddressFetchMessage] = useState("");
+  const [customerLookupError, setCustomerLookupError] = useState("");
+  const [isCheckingCustomer, setIsCheckingCustomer] = useState(false);
 
   const [isOrderLoading, setIsOrderLoading] = useState(false);
 
@@ -265,6 +267,9 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     customerId,
     billingSameAsShipping,
   } = useSelector((state) => state.cart);
+  const lastVerifiedCustomerPhone = React.useRef(
+    customerId ? String(phoneNumber || "").replace(/\D/g, "").slice(-10) : ""
+  );
 
   const orderLinkInputsFingerprint = JSON.stringify({
     paymentMethod,
@@ -539,11 +544,48 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     return digits;
   }
 
+  const mapShopifyAddresses = (customer = {}, fallbackPhone = "") => {
+    const candidates = Array.isArray(customer.addresses) ? [...customer.addresses] : [];
+    const defaultAddress = customer.default_address;
+    if (defaultAddress?.id && !candidates.some((address) => String(address.id) === String(defaultAddress.id))) {
+      candidates.unshift(defaultAddress);
+    }
+    const customerEmail = String(customer.email || "").trim();
+    return candidates.map((address) => ({
+      id: address.id,
+      customerId: customer.id,
+      fullName: `${address.first_name || customer.first_name || ""} ${address.last_name || customer.last_name || ""}`.trim(),
+      phone: address.phone || fallbackPhone,
+      email: String(address.email || customerEmail).trim(),
+      address1: address.address1 || "",
+      address2: address.address2 || "",
+      city: address.city || "",
+      state: address.province || "",
+      country: address.country || "",
+      pincode: address.zip || "",
+      valid: true,
+    }));
+  };
+
 
   // ----- PHONE CHECK & ADDRESSES -----
   const handleCheckPhone = async () => {
     if (repunchSource) return;
+    const previousLookupState = {
+      addresses,
+      addressCategory,
+      selectedAddressIndex,
+      customerId,
+      customerName,
+      confirmedAddress,
+      addressConfirmed,
+      paymentMethod,
+      lastPaymentMethod,
+    };
+    let standardizedPhone = "";
     try {
+      setIsCheckingCustomer(true);
+      setCustomerLookupError("");
       setCustomerPromptMessage("");
       setCustomerPopupError("");
       setAddressFetchMessage("");
@@ -551,16 +593,21 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
       setCustomerCountryCodeFix(null);
 
       // Standardize the phone number before use
-      const standardizedPhone = standardizePhoneNumber(phoneNumber);
+      standardizedPhone = standardizePhoneNumber(phoneNumber);
+      if (standardizedPhone.length !== 10) {
+        setCustomerLookupError("Enter a valid 10-digit phone number, then try again.");
+        return;
+      }
       // (Optional) Update state with standardized value
       dispatch(setPhoneNumber(standardizedPhone));
 
+      let fetchedAddresses = [];
       // Fetch previous orders (addresses)
       try {
         const ordersRes = await axios.get(
           `${API_ORIGIN}/api/shopify/customer-orders?phone=${standardizedPhone}`
         );
-        const fetchedAddresses = ordersRes.data.addresses || [];
+        fetchedAddresses = ordersRes.data.addresses || [];
         if (["COD", "Prepaid", "Partial Paid"].includes(ordersRes.data.lastPaymentMethod)) {
           setLastPaymentMethod(ordersRes.data.lastPaymentMethod);
           dispatch(setPaymentMethod(ordersRes.data.lastPaymentMethod));
@@ -593,6 +640,16 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
         `${checkoutApiOrigin}/api/shopify/customer?phone=${standardizedPhone}`
       );
       const customerData = customerRes.data;
+      if (!fetchedAddresses.length && customerData?.id) {
+        const customerAddresses = mapShopifyAddresses(customerData, standardizedPhone);
+        if (customerAddresses.length) {
+          fetchedAddresses = customerAddresses;
+          dispatch(setAddresses(customerAddresses));
+          dispatch(setAddressCategory("existing"));
+          dispatch(setSelectedAddressIndex(0));
+          setAddressFetchMessage("");
+        }
+      }
       if (customerData?.countryCodeFix) {
         setCustomerCountryCodeFix(customerData.countryCodeFix);
         dispatch(setCustomerId(""));
@@ -614,10 +671,46 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
         dispatch(setCustomerName(""));
         setShowCreateCustomerPopup(true);
       }
+      lastVerifiedCustomerPhone.current = standardizedPhone;
     } catch (err) {
       console.error("Error checking phone:", err);
+      const sameVerifiedPhone =
+        !lastVerifiedCustomerPhone.current ||
+        lastVerifiedCustomerPhone.current === standardizedPhone;
+      if (sameVerifiedPhone) {
+        dispatch(setAddresses(previousLookupState.addresses));
+        dispatch(setAddressCategory(previousLookupState.addressCategory));
+        dispatch(setSelectedAddressIndex(previousLookupState.selectedAddressIndex));
+        dispatch(setCustomerId(previousLookupState.customerId));
+        dispatch(setCustomerName(previousLookupState.customerName));
+        dispatch(setConfirmedAddress(previousLookupState.confirmedAddress));
+        dispatch(setAddressConfirmed(previousLookupState.addressConfirmed));
+        dispatch(setPaymentMethod(previousLookupState.paymentMethod));
+        setLastPaymentMethod(previousLookupState.lastPaymentMethod);
+      } else {
+        dispatch(setAddresses([]));
+        dispatch(setAddressCategory("new"));
+        dispatch(setSelectedAddressIndex(null));
+        dispatch(setCustomerId(""));
+        dispatch(setCustomerName(""));
+        dispatch(setConfirmedAddress(null));
+        dispatch(setAddressConfirmed(false));
+        setLastPaymentMethod("");
+      }
+      setShowCreateCustomerPopup(false);
+      setCustomerCountryCodeFix(null);
       setCustomerPromptMessage("");
       setCustomerPopupError("");
+      setAddressFetchMessage("");
+      const responseMessage =
+        err?.response?.data?.message || err?.response?.data?.error;
+      setCustomerLookupError(
+        typeof responseMessage === "string" && responseMessage.trim()
+          ? `${responseMessage.trim()} Please retry the Shopify customer check.`
+          : "Shopify customer lookup could not be completed. Please retry."
+      );
+    } finally {
+      setIsCheckingCustomer(false);
     }
   };
 
@@ -671,7 +764,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
       setIsUpdatingCustomerPhone(true);
       setCustomerPopupError("");
 
-      await axios.put(
+      const response = await axios.put(
         `${checkoutApiOrigin}/api/shopify/customer-phone-country-code`,
         {
           customerId: customerCountryCodeFix.customerId,
@@ -679,9 +772,49 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
         }
       );
 
+      const selectedCustomer = response.data?.customer;
+      if (selectedCustomer?.id) {
+        dispatch(setCustomerId(selectedCustomer.id));
+        dispatch(
+          setCustomerName(
+            `${selectedCustomer.first_name || ""} ${
+              selectedCustomer.last_name || ""
+            }`.trim()
+          )
+        );
+      }
+
+      const updatedPhone =
+        response.data?.updatedPhone || customerCountryCodeFix.suggestedPhone;
+      if (updatedPhone) {
+        const updatedPhoneDigits = updatedPhone.replace(/\D/g, "");
+        const updatedLastTen = updatedPhoneDigits.slice(-10);
+        const correctedAddresses = addresses.map((address) => {
+          const addressDigits = String(address.phone || "").replace(/\D/g, "");
+          return addressDigits.slice(-10) === updatedLastTen
+            ? { ...address, phone: updatedPhone }
+            : address;
+        });
+        dispatch(setAddresses(correctedAddresses));
+
+        if (confirmedAddress) {
+          const confirmedDigits = String(confirmedAddress.phone || "").replace(/\D/g, "");
+          if (confirmedDigits.slice(-10) === updatedLastTen) {
+            dispatch(setConfirmedAddress({
+              ...confirmedAddress,
+              phone: updatedPhone,
+            }));
+          }
+        }
+      }
+
       setShowCreateCustomerPopup(false);
       setCustomerCountryCodeFix(null);
-      setCustomerPromptMessage("Customer phone updated to +91. Click Check again.");
+      setCustomerPromptMessage(
+        response.data?.usedExistingCustomer
+          ? "The existing Shopify customer with this +91 number has been selected."
+          : "Customer phone updated to +91. Click Check again."
+      );
     } catch (error) {
       console.error("Error updating customer phone:", error);
       setCustomerPopupError(
@@ -785,7 +918,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
       const last_name = fullNameParts.join(" ");
 
       await axios.put(`${checkoutApiOrigin}/api/shopify/customer-address`, {
-        customerId: customerId,
+        customerId: addressToUpdate.customerId || customerId,
         addressId: addressToUpdate.id,
         first_name,
         last_name,
@@ -1750,12 +1883,31 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                 <Button
                   variant="contained"
                   onClick={handleCheckPhone}
-                  disabled={Boolean(repunchSource)}
+                  disabled={Boolean(repunchSource) || isCheckingCustomer}
                   sx={buttonStyle}
                 >
-                  Check
+                  {isCheckingCustomer ? "Checking..." : "Check"}
                 </Button>
               </Box>
+
+              {customerLookupError && (
+                <Alert
+                  severity="error"
+                  sx={{ mb: 2 }}
+                  action={
+                    <Button
+                      color="inherit"
+                      size="small"
+                      onClick={handleCheckPhone}
+                      disabled={isCheckingCustomer}
+                    >
+                      Retry
+                    </Button>
+                  }
+                >
+                  {customerLookupError}
+                </Alert>
+              )}
 
               {customerPromptMessage && (
                 <Box sx={{ mb: 2 }}>
@@ -1822,9 +1974,9 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                   {customerCountryCodeFix ? (
                     <Box sx={{ mb: 2 }}>
                       <Typography variant="body2" sx={{ mb: 1 }}>
-                        This customer exists on Shopify with{" "}
-                        {customerCountryCodeFix.currentPhone}. Update it to{" "}
-                        {customerCountryCodeFix.suggestedPhone}, then click Check again.
+                        {customerCountryCodeFix.usesExistingCustomer
+                          ? `This number has a legacy ${customerCountryCodeFix.currentPhone} profile. A separate ${customerCountryCodeFix.suggestedPhone} customer already exists, so it will be selected while retaining the saved address.`
+                          : `This customer exists on Shopify with ${customerCountryCodeFix.currentPhone}. Update it to ${customerCountryCodeFix.suggestedPhone}, then click Check again.`}
                       </Typography>
                     </Box>
                   ) : (
@@ -1869,7 +2021,11 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                       disabled={isAddingCustomer || isUpdatingCustomerPhone}
                       sx={buttonStyle}
                     >
-                      {isUpdatingCustomerPhone ? "Updating..." : "Update to +91"}
+                      {isUpdatingCustomerPhone
+                        ? "Updating..."
+                        : customerCountryCodeFix.usesExistingCustomer
+                          ? "Use +91 customer"
+                          : "Update to +91"}
                     </Button>
                   )}
                   <Button
