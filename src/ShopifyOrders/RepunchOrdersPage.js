@@ -32,7 +32,6 @@ export default function RepunchOrdersPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [checkedAt, setCheckedAt] = useState(null);
   const [trackingWarning, setTrackingWarning] = useState("");
   const [notice, setNotice] = useState("");
   const [source, setSource] = useState(null);
@@ -49,7 +48,7 @@ export default function RepunchOrdersPage() {
     setLoading(true);
     setError("");
     api.get("/api/repunch-orders", { params: { ...query, tab, page: page + 1, limit }, signal: controller.signal })
-      .then(({ data }) => { if (!controller.signal.aborted) { setCheckedAt(data.checkedAt || null); setTrackingWarning(data.trackingWarning || ""); setRowsTab(tab); setRows(data.data || []); setTotal(data.total || 0); } })
+      .then(({ data }) => { if (!controller.signal.aborted) { setTrackingWarning(data.trackingWarning || ""); setRowsTab(tab); setRows(data.data || []); setTotal(data.total || 0); } })
       .catch((err) => {
         if (!controller.signal.aborted) { setRowsTab(tab); setRows([]); setTotal(0); setError(err.response?.data?.message || "Unable to load orders. Please retry."); }
       })
@@ -73,7 +72,6 @@ export default function RepunchOrdersPage() {
         <Button startIcon={<RefreshIcon />} onClick={refresh} disabled={loading}>Refresh</Button>
       </Stack>
       <Typography color="text.secondary" mb={2}>Place a replacement using the existing checkout and keep it linked to its original RTO order.</Typography>
-      <Typography variant="body2" color="text.secondary" mb={2}>Tracking source: Shiptrack · {checkedAt ? `Checked ${time(checkedAt)} IST` : "Loading current tracking"} · Loads on page open. Refresh manually or automatically every 10 minutes while this page is visible.</Typography>
       {trackingWarning && <Alert severity="warning" sx={{ mb: 2 }}>{trackingWarning}</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice("")} sx={{ mb: 2 }}>{notice}</Alert>}
       {error && <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" onClick={refresh}>Retry</Button>}>{error}</Alert>}

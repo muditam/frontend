@@ -145,6 +145,8 @@ test('RTO and repunched tabs show source/replacement links and prevent duplicate
   axios.get.mockImplementation((_url, config) => Promise.resolve({ data: { total: 1, data: config?.params?.tab === 'repunched' ? [history] : [{ ...source, repunch: { status: 'completed', replacementOrder: history.replacementOrder } }] } }));
   render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><RepunchOrdersPage /></MemoryRouter>);
   await screen.findByText('#MA100');
+  expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy();
+  expect(screen.queryByText(/Tracking source:/i)).toBeNull();
   expect(screen.getByText('Sales Expert')).toBeTruthy();
   expect(screen.getByText('Repunched as #MA101')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Repunch Order' }).disabled).toBe(true);
