@@ -57,6 +57,7 @@ export default function AcquisitionTicketingLeads() {
   const [agents, setAgents] = useState([]);
   const [assignments, setAssignments] = useState({});
   const [savingRow, setSavingRow] = useState(null);
+  const [handoffFailures, setHandoffFailures] = useState({});
   const [sourceFilter, setSourceFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
@@ -97,8 +98,11 @@ export default function AcquisitionTicketingLeads() {
     }
   };
 
-  const updateAssignee = async (lead) => {
-    const assignedTo = assignments[lead.id] || lead.assignedTo?.id || "";
+  const updateAssignee = async (lead, { retry = false } = {}) => {
+    const failedHandoff = handoffFailures[lead.id];
+    const assignedTo = retry
+      ? failedHandoff?.assignedTo
+      : assignments[lead.id] || lead.assignedTo?.id || "";
     if (!assignedTo) return;
     const previous = items;
     const agent = agents.find((item) => item.id === assignedTo);
@@ -106,14 +110,41 @@ export default function AcquisitionTicketingLeads() {
     setItems((rows) => rows.map((row) => row.id === lead.id ? { ...row, assignedTo: agent ? { id: agent.id, name: agent.name } : null } : row));
     try {
       // Assigning an expert activates the lead, whatever it was before.
-      await api.patch(`/api/ticketing-integration/acquisition-leads/${lead.id}`, {
+      const response = await api.patch(`/api/ticketing-integration/acquisition-leads/${lead.id}`, {
         assignedTo,
         status: "active",
       });
+      if (response.data?.handoff?.handed === false) {
+        setHandoffFailures((current) => ({
+          ...current,
+          [lead.id]: {
+            assignedTo,
+            retryable: response.data?.retryable === true || response.data?.handoff?.retryable === true,
+            message:
+              response.data?.warning ||
+              response.data?.handoff?.reason ||
+              "Lead was assigned but could not be added to Consultation.",
+          },
+        }));
+        return;
+      }
+      setHandoffFailures((current) => {
+        const next = { ...current };
+        delete next[lead.id];
+        return next;
+      });
       await load();
     } catch (requestError) {
-      setItems(previous);
-      setError(requestError.response?.data?.error || "Could not assign lead.");
+      if (!retry) setItems(previous);
+      const message = requestError.response?.data?.error || "Could not assign lead.";
+      if (retry) {
+        setHandoffFailures((current) => ({
+          ...current,
+          [lead.id]: { ...failedHandoff, assignedTo, retryable: true, message },
+        }));
+      } else {
+        setError(message);
+      }
     } finally {
       setSavingRow(null);
     }
@@ -236,6 +267,7 @@ export default function AcquisitionTicketingLeads() {
                   // Already owned in Consultation or in Leads: show that expert
                   // rather than offering to assign the lead again.
                   const existingExpert = lead.existingExpert?.name || "";
+                  const handoffFailure = handoffFailures[lead.id];
                   const currency = lead.order?.currency || "INR";
 
                   return (
@@ -271,16 +303,23 @@ export default function AcquisitionTicketingLeads() {
                               </Typography>
                             </Stack>
                           ) : (
-                            <FormControl size="small" fullWidth sx={{ minWidth: 220 }}>
-                              <InputLabel>Expert</InputLabel>
-                              <Select
-                                label="Expert"
-                                value={selectedAgent}
-                                onChange={(event) => setAssignments((current) => ({ ...current, [lead.id]: event.target.value }))}
-                              >
-                                {agents.map((agent) => <MenuItem key={agent.id} value={agent.id}>{agent.name}</MenuItem>)}
-                              </Select>
-                            </FormControl>
+                            <Stack spacing={1} sx={{ minWidth: 260 }}>
+                              <FormControl size="small" fullWidth>
+                                <InputLabel>Expert</InputLabel>
+                                <Select
+                                  label="Expert"
+                                  value={selectedAgent}
+                                  onChange={(event) => setAssignments((current) => ({ ...current, [lead.id]: event.target.value }))}
+                                >
+                                  {agents.map((agent) => <MenuItem key={agent.id} value={agent.id}>{agent.name}</MenuItem>)}
+                                </Select>
+                              </FormControl>
+                              {handoffFailure && (
+                                <Alert severity="warning" sx={{ py: 0.25 }}>
+                                  Assignment saved. {handoffFailure.message}
+                                </Alert>
+                              )}
+                            </Stack>
                           )}
                         </TableCell>
                       )}
@@ -294,11 +333,18 @@ export default function AcquisitionTicketingLeads() {
                           <Button
                             size="small"
                             variant="contained"
-                            onClick={() => updateAssignee(lead)}
-                            disabled={Boolean(existingExpert) || !selectedAgent || savingRow === lead.id}
+                            onClick={() => updateAssignee(lead, { retry: Boolean(handoffFailure) })}
+                            disabled={
+                              Boolean(existingExpert) ||
+                              !selectedAgent ||
+                              savingRow === lead.id ||
+                              (Boolean(handoffFailure) && !handoffFailure.retryable)
+                            }
                             sx={{ bgcolor: "#000", ":hover": { bgcolor: "#111" } }}
                           >
-                            {savingRow === lead.id ? "Saving..." : "Save"}
+                            {savingRow === lead.id
+                              ? handoffFailure ? "Retrying..." : "Saving..."
+                              : handoffFailure ? "Retry handoff" : "Save"}
                           </Button>
                         </TableCell>
                       )}
