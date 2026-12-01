@@ -113,7 +113,7 @@ test('repunch checkout preserves every word in a multi-word customer name', asyn
 test('uncertain checkout shows the error and prevents a second submission', async () => {
   const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
   axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? trustedIdentity : [] }));
-  axios.post.mockRejectedValue({ response: { status: 409, data: { message: 'Check Shopify before retrying.' } } });
+  axios.post.mockRejectedValue({ response: { status: 409, data: { message: 'Check Shopify before retrying.', orderOutcomeUncertain: true } } });
   try {
     render(<Provider store={checkoutStore()}><CartDrawer repunchSource={source} closeDrawer={() => {}} /></Provider>);
     fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
@@ -123,6 +123,21 @@ test('uncertain checkout shows the error and prevents a second submission', asyn
     expect(screen.getByRole('button', { name: 'Repunch Order' }).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Repunch Order' }));
     expect(axios.post).toHaveBeenCalledTimes(1);
+  } finally { errorLog.mockRestore(); }
+});
+
+test('pre-creation identity failure shows the error without locking retry', async () => {
+  const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
+  axios.post.mockRejectedValue({ response: { status: 503, data: { message: 'Shopify is temporarily throttling customer verification. Please wait and retry.', orderOutcomeUncertain: false, retryable: true } } });
+  try {
+    render(<Provider store={checkoutStore()}><CartDrawer repunchSource={source} closeDrawer={() => {}} /></Provider>);
+    fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
+    await waitFor(() => expect(screen.getByLabelText('Customer ID').value).toBe('700'));
+    fireEvent.click(screen.getByRole('button', { name: 'Repunch Order' }));
+    await screen.findByText('Shopify is temporarily throttling customer verification. Please wait and retry.');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Repunch Order' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Repunch Order' }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2));
   } finally { errorLog.mockRestore(); }
 });
 

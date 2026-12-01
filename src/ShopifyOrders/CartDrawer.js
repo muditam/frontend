@@ -1052,7 +1052,8 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
       console.error("Error placing order:", error);
       if (repunchSource) {
         setRepunchError(error.response?.data?.message || "Unable to confirm the repunch. Refresh the order list before trying again.");
-        if (!error.response || error.response.status === 409 || error.response.status >= 500) setRepunchLocked(true);
+        const outcomeFlag = error.response?.data?.orderOutcomeUncertain;
+        if (!error.response || outcomeFlag === true || (outcomeFlag === undefined && error.response.status === 409)) setRepunchLocked(true);
         onRepunchError?.();
       } else {
         // Surface the server's reason. Without this the drawer failed silently
