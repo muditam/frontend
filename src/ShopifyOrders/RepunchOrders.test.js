@@ -92,6 +92,24 @@ test('repunch checkout replaces a stale RTO identity with the current trusted id
   });
 });
 
+test('repunch checkout preserves every word in a multi-word customer name', async () => {
+  const multiWordIdentity = { customerId: '702', customerName: 'Mary Jane Watson', contactNumber: '8888888888' };
+  const store = checkoutStore();
+  axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? multiWordIdentity : [] }));
+  axios.post.mockResolvedValue({ data: { order: { id: 4, name: '#MA103' } } });
+
+  render(<Provider store={store}><CartDrawer repunchSource={source} closeDrawer={() => {}} /></Provider>);
+  fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
+  await waitFor(() => expect(screen.getByLabelText('Customer Name').value).toBe('Mary Jane Watson'));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Repunch Order' }));
+  await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+  expect(axios.post.mock.calls[0][1]).toMatchObject({
+    shippingAddress: { firstName: 'Mary', lastName: 'Jane Watson' },
+    billingAddress: { firstName: 'Mary', lastName: 'Jane Watson' },
+  });
+});
+
 test('uncertain checkout shows the error and prevents a second submission', async () => {
   const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
   axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? trustedIdentity : [] }));

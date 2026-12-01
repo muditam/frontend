@@ -165,6 +165,11 @@ const dateInputValueDaysFromToday = (days) => {
   return `${year}-${month}-${day}`;
 };
 
+const splitCustomerName = (fullName) => {
+  const [firstName = "", ...lastNameParts] = String(fullName || "").trim().split(/\s+/).filter(Boolean);
+  return { firstName, lastName: lastNameParts.join(" ") };
+};
+
 // Consistent style for buttons
 const buttonStyle = {
   textTransform: "none",
@@ -938,9 +943,11 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     setTransactionIdError("");
     setIsOrderLoading(true);
 
+    const { firstName, lastName } = splitCustomerName(confirmedAddress?.fullName);
+
     const shippingAddress = {
-      firstName: confirmedAddress?.fullName?.split(" ")[0] || "",
-      lastName: confirmedAddress?.fullName?.split(" ")[1] || "",
+      firstName,
+      lastName,
       address1: confirmedAddress?.address1 || "",
       address2: confirmedAddress?.address2 || "",
       city: confirmedAddress?.city || "",
@@ -953,8 +960,8 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     const billingAddress = billingSameAsShipping
       ? { ...shippingAddress }
       : {
-        firstName: confirmedAddress?.fullName?.split(" ")[0] || "",
-        lastName: confirmedAddress?.fullName?.split(" ")[1] || "",
+        firstName,
+        lastName,
         address1: confirmedAddress?.address1 || "",
         address2: confirmedAddress?.address2 || "",
         city: confirmedAddress?.city || "",
