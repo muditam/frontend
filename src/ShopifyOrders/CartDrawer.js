@@ -69,6 +69,7 @@ import {
   setTransactionId,
   setCustomerName,
   setCustomerId,
+  setTrustedCustomerIdentity,
   setBillingSameAsShipping,
   updateCartItemQuantity,
 } from "../features/cart/cartSlice";
@@ -173,8 +174,6 @@ const buttonStyle = {
 
 const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, onRepunchError }) => {
   const dispatch = useDispatch();
-  const repunchName = repunchSource?.customerName || repunchSource?.customerAddress?.name || "";
-  const repunchPhone = repunchSource?.contactNumber || repunchSource?.customerAddress?.phone || "";
   const checkoutApiOrigin = repunchSource ? API_ORIGIN : "https://muditamleads-14f32a10d7f7.herokuapp.com";
   const [repunchError, setRepunchError] = useState("");
   const [repunchIdentityLoading, setRepunchIdentityLoading] = useState(Boolean(repunchSource));
@@ -281,7 +280,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
       withCredentials: true,
       signal: controller.signal,
     }).then(({ data }) => {
-      if (!controller.signal.aborted) dispatch(setCustomerId(data.customerId || ""));
+      if (!controller.signal.aborted) dispatch(setTrustedCustomerIdentity(data));
     }).catch((error) => {
       if (!controller.signal.aborted) setRepunchError(error.response?.data?.message || "Unable to verify the original Shopify customer.");
     }).finally(() => {
@@ -435,10 +434,10 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     }
     // Clear addresses & phone
     dispatch(setAddresses([]));
-    dispatch(setPhoneNumber(repunchSource ? repunchPhone : ""));
-    dispatch(setCustomerId(""));
-    dispatch(setCustomerName(repunchSource ? repunchName : ""));
-    dispatch(setNewAddress(repunchSource ? { fullName: repunchName, phone: repunchPhone } : {}));
+    dispatch(setPhoneNumber(repunchSource ? phoneNumber : ""));
+    dispatch(setCustomerId(repunchSource ? customerId : ""));
+    dispatch(setCustomerName(repunchSource ? customerName : ""));
+    dispatch(setNewAddress(repunchSource ? { fullName: customerName, phone: phoneNumber } : {}));
     dispatch(setConfirmedAddress(null));
     dispatch(setAddressConfirmed(false));
     // Clear payment link & transaction
@@ -749,7 +748,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     } else {
       finalAddr = { ...newAddress, valid: true };
     }
-    if (repunchSource) finalAddr = { ...finalAddr, fullName: repunchName, phone: repunchPhone };
+    if (repunchSource) finalAddr = { ...finalAddr, fullName: customerName, phone: phoneNumber };
     dispatch(setConfirmedAddress(finalAddr));
     dispatch(setAddressConfirmed(true));
   };

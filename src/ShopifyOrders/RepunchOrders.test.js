@@ -18,11 +18,12 @@ jest.mock('./OrderDetailsPopup', () => () => null);
 
 const source = { _id: 'shiptrack:19017263939894', orderName: '#MA100', customerName: 'RTO Customer', contactNumber: '9999999999', agentName: 'Sales Expert', products: [], status: 'RTO Delivered', customerAddress: { address1: 'Test Road', city: 'Delhi', province: 'Delhi', zip: '110001' } };
 const history = { _id: 'MA100', status: 'completed', originalOrder: { orderName: '#MA100', customerName: 'RTO Customer', amount: 1475, products: [] }, replacementOrder: { id: 2, name: '#MA101', amount: 1, paymentMode: 'COD' }, createdBy: { name: 'Ops Agent' } };
+const trustedIdentity = { customerId: '700', customerName: source.customerName, contactNumber: source.contactNumber };
 
 beforeEach(() => {
   jest.clearAllMocks();
   window.matchMedia = jest.fn().mockImplementation((query) => ({ matches: false, media: query, onchange: null, addListener: jest.fn(), removeListener: jest.fn(), addEventListener: jest.fn(), removeEventListener: jest.fn(), dispatchEvent: jest.fn() }));
-  axios.get.mockResolvedValue({ data: [] });
+  axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? trustedIdentity : [] }));
   sessionStorage.setItem('user', JSON.stringify({ fullName: 'Ops Agent' }));
 });
 afterEach(cleanup);
@@ -52,7 +53,7 @@ function checkoutStore() {
 for (const repunch of [true, false]) {
   test(`${repunch ? 'repunch' : 'normal'} checkout uses its intended endpoint with the existing discount`, async () => {
     const onOrderCreated = jest.fn();
-    axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? { customerId: '700' } : [] }));
+    axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? trustedIdentity : [] }));
     axios.post.mockResolvedValue({ data: { order: { id: 2, name: '#MA101' } } });
     render(<Provider store={checkoutStore()}><CartDrawer closeDrawer={() => {}} {...(repunch ? { repunchSource: source, onOrderCreated } : {})} /></Provider>);
     fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
@@ -68,9 +69,32 @@ for (const repunch of [true, false]) {
   });
 }
 
+test('repunch checkout replaces a stale RTO identity with the current trusted identity', async () => {
+  const currentIdentity = { customerId: '701', customerName: 'Current Customer', contactNumber: '8888888888' };
+  const store = checkoutStore();
+  axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? currentIdentity : [] }));
+  axios.post.mockResolvedValue({ data: { order: { id: 3, name: '#MA102' } } });
+
+  render(<Provider store={store}><CartDrawer repunchSource={source} closeDrawer={() => {}} /></Provider>);
+  fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
+
+  await waitFor(() => expect(screen.getByLabelText('Customer ID').value).toBe('701'));
+  expect(screen.getByLabelText('Enter Mobile Number').value).toBe('8888888888');
+  expect(screen.getByLabelText('Customer Name').value).toBe('Current Customer');
+  expect(store.getState().cart.confirmedAddress).toMatchObject({ fullName: 'Current Customer', phone: '8888888888' });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Repunch Order' }));
+  await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+  expect(axios.post.mock.calls[0][1]).toMatchObject({
+    customerId: '701',
+    shippingAddress: { firstName: 'Current', lastName: 'Customer', phone: '8888888888' },
+    billingAddress: { firstName: 'Current', lastName: 'Customer', phone: '8888888888' },
+  });
+});
+
 test('uncertain checkout shows the error and prevents a second submission', async () => {
   const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
-  axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? { customerId: '700' } : [] }));
+  axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? trustedIdentity : [] }));
   axios.post.mockRejectedValue({ response: { status: 409, data: { message: 'Check Shopify before retrying.' } } });
   try {
     render(<Provider store={checkoutStore()}><CartDrawer repunchSource={source} closeDrawer={() => {}} /></Provider>);
@@ -102,7 +126,7 @@ test('RTO and repunched tabs show source/replacement links and prevent duplicate
 test('prefill uses current sellable catalog prices and flags missing original variants', async () => {
   const store = createRepunchStore(source);
   const product = { id: 8, title: 'Current Product', variants: [{ id: 123, title: '1 Bottle', price: '1500', inventory_quantity: 10 }] };
-  axios.get.mockResolvedValue({ data: [product] });
+  axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? trustedIdentity : [product] }));
   render(<Provider store={store}><CartDrawer repunchSource={{ ...source, products: [{ variant_id: 123, title: 'Current Product', quantity: 2, price: 1000 }, { variant_id: 999, title: 'Unavailable Product', quantity: 1 }] }} closeDrawer={() => {}} /></Provider>);
   await screen.findByText(/Unavailable products were not added: Unavailable Product/);
   expect(store.getState().cart.cart).toHaveLength(1);
