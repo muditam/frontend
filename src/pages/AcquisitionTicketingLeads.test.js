@@ -80,3 +80,36 @@ test("shows a Consultation handoff failure and retries without clearing the assi
     expect(screen.queryByText(/could not be added to Consultation/i)).toBeNull();
   });
 });
+
+test("restores a persisted failed handoff after reload and keeps retry available", async () => {
+  const failedLead = {
+    ...lead,
+    existingExpert: {
+      name: "Assigned Expert",
+      from: "customer",
+      handoffStatus: "failed",
+      handoffRetryable: true,
+      handoffReason: "Consultation details could not be saved. Retry the handoff.",
+    },
+  };
+  mockApi.get.mockImplementation((url) => Promise.resolve({
+    data: url.endsWith("/agents")
+      ? { items: [{ id: "agent-2", name: "Assigned Expert" }] }
+      : { items: [failedLead] },
+  }));
+  mockApi.patch.mockReset().mockResolvedValue({
+    status: 200,
+    data: { item: lead, handoff: { handed: true, customerId: "customer-1" } },
+  });
+
+  render(<AcquisitionTicketingLeads />);
+
+  await screen.findByText("Assigned expert · Consultation handoff incomplete");
+  expect(screen.getByText(/Assignment saved\. Consultation details could not be saved/i)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Retry handoff" }));
+
+  await waitFor(() => expect(mockApi.patch).toHaveBeenCalledWith(
+    "/api/ticketing-integration/acquisition-leads/widget:lead-1",
+    { assignedTo: "agent-2", status: "active" }
+  ));
+});

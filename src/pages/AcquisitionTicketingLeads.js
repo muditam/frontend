@@ -98,8 +98,8 @@ export default function AcquisitionTicketingLeads() {
     }
   };
 
-  const updateAssignee = async (lead, { retry = false } = {}) => {
-    const failedHandoff = handoffFailures[lead.id];
+  const updateAssignee = async (lead, { retry = false, failure = null } = {}) => {
+    const failedHandoff = failure || handoffFailures[lead.id];
     const assignedTo = retry
       ? failedHandoff?.assignedTo
       : assignments[lead.id] || lead.assignedTo?.id || "";
@@ -267,7 +267,17 @@ export default function AcquisitionTicketingLeads() {
                   // Already owned in Consultation or in Leads: show that expert
                   // rather than offering to assign the lead again.
                   const existingExpert = lead.existingExpert?.name || "";
-                  const handoffFailure = handoffFailures[lead.id];
+                  const persistedHandoffFailure =
+                    lead.existingExpert?.handoffStatus === "failed"
+                      ? {
+                          assignedTo: selectedAgent,
+                          retryable: lead.existingExpert?.handoffRetryable === true,
+                          message:
+                            lead.existingExpert?.handoffReason ||
+                            "Consultation details could not be saved. Retry the handoff.",
+                        }
+                      : null;
+                  const handoffFailure = handoffFailures[lead.id] || persistedHandoffFailure;
                   const currency = lead.order?.currency || "INR";
 
                   return (
@@ -296,11 +306,20 @@ export default function AcquisitionTicketingLeads() {
                       {isAdmin() && (
                         <TableCell>
                           {existingExpert ? (
-                            <Stack spacing={0.25}>
+                            <Stack spacing={1} sx={{ minWidth: 260 }}>
                               <Typography variant="body2" fontWeight={600}>{existingExpert}</Typography>
                               <Typography variant="caption" color="text.secondary">
-                                {lead.existingExpert?.from === "customer" ? "Already in Consultation" : "Already assigned in Leads"}
+                                {handoffFailure
+                                  ? "Assigned expert · Consultation handoff incomplete"
+                                  : lead.existingExpert?.from === "customer"
+                                    ? "Already in Consultation"
+                                    : "Already assigned in Leads"}
                               </Typography>
+                              {handoffFailure && (
+                                <Alert severity="warning" sx={{ py: 0.25 }}>
+                                  Assignment saved. {handoffFailure.message}
+                                </Alert>
+                              )}
                             </Stack>
                           ) : (
                             <Stack spacing={1} sx={{ minWidth: 260 }}>
@@ -333,9 +352,12 @@ export default function AcquisitionTicketingLeads() {
                           <Button
                             size="small"
                             variant="contained"
-                            onClick={() => updateAssignee(lead, { retry: Boolean(handoffFailure) })}
+                            onClick={() => updateAssignee(lead, {
+                              retry: Boolean(handoffFailure),
+                              failure: handoffFailure,
+                            })}
                             disabled={
-                              Boolean(existingExpert) ||
+                              (Boolean(existingExpert) && !handoffFailure) ||
                               !selectedAgent ||
                               savingRow === lead.id ||
                               (Boolean(handoffFailure) && !handoffFailure.retryable)
