@@ -297,13 +297,14 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
   const previousOrderLinkCustomer = React.useRef("");
 
   useEffect(() => {
+    if (repunchSource) return;
     if (previousOrderLinkCustomer.current && previousOrderLinkCustomer.current !== orderLinkCustomerFingerprint) {
       setOrderLinkUrl("");
       setOrderLinkId("");
       setCopyStatus("Customer changed. Create a new 7-day link before sharing.");
     }
     previousOrderLinkCustomer.current = orderLinkCustomerFingerprint;
-  }, [orderLinkCustomerFingerprint]);
+  }, [orderLinkCustomerFingerprint, repunchSource]);
 
   useEffect(() => {
     if (previousOrderLinkInputs.current && previousOrderLinkInputs.current !== orderLinkInputsFingerprint && orderLinkUrl) {

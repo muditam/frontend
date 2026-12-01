@@ -81,6 +81,7 @@ test('repunch checkout replaces a stale RTO identity with the current trusted id
   await waitFor(() => expect(screen.getByLabelText('Customer ID').value).toBe('701'));
   expect(screen.getByLabelText('Enter Mobile Number').value).toBe('8888888888');
   expect(screen.getByLabelText('Customer Name').value).toBe('Current Customer');
+  expect(screen.queryByText('Customer changed. Create a new 7-day link before sharing.')).toBeNull();
   expect(store.getState().cart.confirmedAddress).toMatchObject({ fullName: 'Current Customer', phone: '8888888888' });
 
   fireEvent.click(screen.getByRole('button', { name: 'Repunch Order' }));
@@ -90,6 +91,13 @@ test('repunch checkout replaces a stale RTO identity with the current trusted id
     shippingAddress: { firstName: 'Current', lastName: 'Customer', phone: '8888888888' },
     billingAddress: { firstName: 'Current', lastName: 'Customer', phone: '8888888888' },
   });
+});
+
+test('normal checkout still warns when customer details invalidate a 7-day link', async () => {
+  render(<Provider store={checkoutStore()}><CartDrawer closeDrawer={() => {}} /></Provider>);
+  fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
+  fireEvent.change(screen.getByLabelText('Enter Mobile Number'), { target: { value: '8888888888' } });
+  await screen.findByText('Customer changed. Create a new 7-day link before sharing.');
 });
 
 test('repunch checkout preserves every word in a multi-word customer name', async () => {
