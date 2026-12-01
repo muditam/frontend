@@ -33,7 +33,7 @@ function currentUser() { return JSON.parse(sessionStorage.getItem("user") || "{}
 function role() { return String(currentUser()?.role || "").trim().toLowerCase(); }
 function hasAcquisitionLeadsPermission() {
   const user = currentUser();
-  return user?.permissions?.menubar?.acquisitionLeads === true || user?.permissions?.navbar?.acquisitionLeads === true;
+  return user?.permissions?.menubar?.acquisitionLeads === true;
 }
 // Mirrors the backend: assigning stays with administrators and managers, while
 // access comes from the acquisitionLeads permission rather than a job title.
@@ -50,11 +50,21 @@ function addressState(address = {}) {
   return address.province || address.state || address.city || "-";
 }
 
+function displayedOrderReference(lead = {}) {
+  return String(lead.order?.orderName || lead.references?.orderSourceId || "");
+}
+
+function statusAfterExpertAssignment(value) {
+  const current = String(value || "pending_lms");
+  return current === "pending_lms" ? "active" : current;
+}
+
 export default function AcquisitionTicketingLeads() {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [agents, setAgents] = useState([]);
+  const [agentsLoaded, setAgentsLoaded] = useState(false);
   const [assignments, setAssignments] = useState({});
   const [savingRow, setSavingRow] = useState(null);
   const [handoffFailures, setHandoffFailures] = useState({});
@@ -78,13 +88,18 @@ export default function AcquisitionTicketingLeads() {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (canAccess()) load();
+    else setLoading(false);
+  }, [load]);
 
   useEffect(() => {
     if (!isAdmin()) return;
+    setAgentsLoaded(false);
     api.get("/api/ticketing-integration/acquisition-leads/agents")
       .then((response) => setAgents(response.data?.items || []))
-      .catch(() => setError("Could not load Sales Agents."));
+      .catch(() => setError("Could not load Sales Agents."))
+      .finally(() => setAgentsLoaded(true));
   }, []);
 
   const updateStatus = async (lead, status) => {
@@ -106,13 +121,17 @@ export default function AcquisitionTicketingLeads() {
     if (!assignedTo) return;
     const previous = items;
     const agent = agents.find((item) => item.id === assignedTo);
+    const assignmentStatus = statusAfterExpertAssignment(lead.status);
     setSavingRow(lead.id);
-    setItems((rows) => rows.map((row) => row.id === lead.id ? { ...row, assignedTo: agent ? { id: agent.id, name: agent.name } : null } : row));
+    setItems((rows) => rows.map((row) => row.id === lead.id ? {
+      ...row,
+      assignedTo: agent ? { id: agent.id, name: agent.name } : null,
+      status: assignmentStatus,
+    } : row));
     try {
-      // Assigning an expert activates the lead, whatever it was before.
       const response = await api.patch(`/api/ticketing-integration/acquisition-leads/${lead.id}`, {
         assignedTo,
-        status: "active",
+        status: assignmentStatus,
       });
       if (response.data?.handoff?.handed === false) {
         setHandoffFailures((current) => ({
@@ -167,7 +186,7 @@ export default function AcquisitionTicketingLeads() {
       if (!term) return true;
       const name = String(lead.customer?.name || "").toLowerCase();
       const phone = String(lead.customer?.phone || "").replace(/\D/g, "");
-      const order = String(lead.order?.name || "").toLowerCase();
+      const order = displayedOrderReference(lead).toLowerCase();
       return name.includes(term) || order.includes(term) || (digits.length >= 4 && phone.includes(digits));
     });
   }, [items, sourceFilter, statusFilter, search]);
@@ -175,9 +194,15 @@ export default function AcquisitionTicketingLeads() {
   // A filter change can leave the viewer past the end of the shorter list.
   useEffect(() => { setPage(0); }, [sourceFilter, statusFilter, search]);
 
+  const lastValidPage = Math.max(0, Math.ceil(filteredItems.length / rowsPerPage) - 1);
+  const visiblePage = Math.min(page, lastValidPage);
+  useEffect(() => {
+    if (page !== visiblePage) setPage(visiblePage);
+  }, [page, visiblePage]);
+
   const pagedItems = useMemo(
-    () => filteredItems.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage),
-    [filteredItems, page, rowsPerPage]
+    () => filteredItems.slice(visiblePage * rowsPerPage, visiblePage * rowsPerPage + rowsPerPage),
+    [filteredItems, visiblePage, rowsPerPage]
   );
 
   if (!canAccess()) {
@@ -198,8 +223,14 @@ export default function AcquisitionTicketingLeads() {
 
       <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} mb={2} alignItems={{ md: "center" }}>
         <FormControl size="small" sx={{ minWidth: 200 }}>
-          <InputLabel>Source</InputLabel>
-          <Select label="Source" value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value)}>
+          <InputLabel id="acquisition-source-filter-label" htmlFor="acquisition-source-filter">Source</InputLabel>
+          <Select
+            id="acquisition-source-filter"
+            labelId="acquisition-source-filter-label"
+            label="Source"
+            value={sourceFilter}
+            onChange={(event) => setSourceFilter(event.target.value)}
+          >
             <MenuItem value="all">All sources ({counts.all})</MenuItem>
             <MenuItem value="widget">Chatbot ({counts.widget})</MenuItem>
             <MenuItem value="ticketing">Ticketing ({counts.ticketing})</MenuItem>
@@ -207,8 +238,14 @@ export default function AcquisitionTicketingLeads() {
         </FormControl>
 
         <FormControl size="small" sx={{ minWidth: 200 }}>
-          <InputLabel>Status</InputLabel>
-          <Select label="Status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+          <InputLabel id="acquisition-status-filter-label" htmlFor="acquisition-status-filter">Status</InputLabel>
+          <Select
+            id="acquisition-status-filter"
+            labelId="acquisition-status-filter-label"
+            label="Status"
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value)}
+          >
             <MenuItem value="all">All statuses</MenuItem>
             {editableStatuses.map((status) => (
               <MenuItem key={status} value={status}>{status.replaceAll("_", " ")}</MenuItem>
@@ -267,6 +304,12 @@ export default function AcquisitionTicketingLeads() {
                   // Already owned in Consultation or in Leads: show that expert
                   // rather than offering to assign the lead again.
                   const existingExpert = lead.existingExpert?.name || "";
+                  const selectedAgentOption = agents.find((agent) => agent.id === selectedAgent);
+                  const storedAssignedExpert = String(lead.assignedTo?.name || "").trim();
+                  const unavailableAssignedExpert = selectedAgent && !selectedAgentOption
+                    ? storedAssignedExpert || selectedAgent
+                    : "";
+                  const readOnlyExpert = existingExpert || unavailableAssignedExpert;
                   const persistedHandoffFailure =
                     lead.existingExpert?.handoffStatus === "failed"
                       ? {
@@ -287,7 +330,7 @@ export default function AcquisitionTicketingLeads() {
                         <Stack spacing={0.5}>
                           <Typography fontWeight={600}>{lead.customer?.name || "-"}</Typography>
                           <Typography variant="body2" color="text.secondary">{lead.customer?.email || "-"}</Typography>
-                          <Typography variant="caption" color="text.secondary">{lead.source === "widget" ? "Website widget" : lead.order?.orderName || lead.references?.orderSourceId || "-"}</Typography>
+                          <Typography variant="caption" color="text.secondary">{lead.source === "widget" ? "Website widget" : displayedOrderReference(lead) || "-"}</Typography>
                         </Stack>
                       </TableCell>
                       <TableCell>{lead.customer?.phone || "-"}</TableCell>
@@ -305,11 +348,15 @@ export default function AcquisitionTicketingLeads() {
                       <TableCell>{lead.source === "widget" ? "" : addressState(lead.order?.address)}</TableCell>
                       {isAdmin() && (
                         <TableCell>
-                          {existingExpert ? (
+                          {readOnlyExpert ? (
                             <Stack spacing={1} sx={{ minWidth: 260 }}>
-                              <Typography variant="body2" fontWeight={600}>{existingExpert}</Typography>
+                              <Typography variant="body2" fontWeight={600}>{readOnlyExpert}</Typography>
                               <Typography variant="caption" color="text.secondary">
-                                {handoffFailure
+                                {unavailableAssignedExpert && !existingExpert
+                                  ? agentsLoaded
+                                    ? "Assigned expert · inactive or excluded from assignment options"
+                                    : "Assigned expert · checking assignment availability"
+                                  : handoffFailure
                                   ? "Assigned expert · Consultation handoff incomplete"
                                   : lead.existingExpert?.from === "customer"
                                     ? "Already in Consultation"
@@ -357,6 +404,7 @@ export default function AcquisitionTicketingLeads() {
                               failure: handoffFailure,
                             })}
                             disabled={
+                              Boolean(unavailableAssignedExpert) ||
                               (Boolean(existingExpert) && !handoffFailure) ||
                               !selectedAgent ||
                               savingRow === lead.id ||
@@ -380,7 +428,7 @@ export default function AcquisitionTicketingLeads() {
         <TablePagination
           component="div"
           count={filteredItems.length}
-          page={page}
+          page={visiblePage}
           onPageChange={(_event, nextPage) => setPage(nextPage)}
           rowsPerPage={rowsPerPage}
           onRowsPerPageChange={(event) => {
