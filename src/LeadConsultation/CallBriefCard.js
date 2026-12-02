@@ -23,6 +23,34 @@ const timeOf = (iso) => {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 };
 
+// Saved briefs can contain fewer than three supported facts. Fill the remaining slots with
+// existing brief metadata (or explicit missing details), without regenerating or inventing facts.
+export function briefHighlights(brief) {
+  const cards = [];
+  const seen = new Set();
+  const add = (card) => {
+    const text = typeof card?.text === "string" ? card.text.trim() : "";
+    const key = text.replace(/\s+/g, " ").toLowerCase();
+    if (!text || seen.has(key) || cards.length === 3) return;
+    seen.add(key);
+    cards.push({ ...card, text });
+  };
+  for (const fact of Array.isArray(brief.glance) ? brief.glance : []) {
+    // Order/shipment details still belong in source history, as before.
+    if (!/^order\b/i.test(String(fact?.source || "").trim())) add(fact);
+  }
+  const stage = typeof brief.stage === "string" ? brief.stage.trim() : "";
+  const language = typeof brief.language === "string" ? brief.language.trim() : "";
+  if (stage) add({ text: `Stage: ${stage}`, source: "Saved brief" });
+  if (language) add({ text: `Speak ${language}`, source: "Language" });
+  const decision = DECISION_META[brief.decision];
+  if (decision) add({ text: decision.band, source: "Call plan" });
+  if (!stage) add({ text: "Stage not recorded", source: "Missing detail" });
+  if (!language) add({ text: "Language not recorded", source: "Missing detail" });
+  if (!decision) add({ text: "Call plan not recorded", source: "Missing detail" });
+  return cards;
+}
+
 export default function CallBriefCard({ brief, onLog, onRefresh }) {
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(null);
@@ -32,7 +60,7 @@ export default function CallBriefCard({ brief, onLog, onRefresh }) {
   if (!brief) return null;
   const meta = DECISION_META[brief.decision] || DECISION_META.CALL_NOW;
   const showScript = brief.decision !== "DO_NOT_CALL" && brief.confidence !== "low";
-  const callFacts = (brief.glance || []).filter(fact => !/^order\b/i.test(String(fact.source || "").trim()));
+  const callFacts = briefHighlights(brief);
 
   const copyOpener = async () => {
     try {
@@ -74,16 +102,14 @@ export default function CallBriefCard({ brief, onLog, onRefresh }) {
         {brief.goal?.trim() && brief.lines?.nextStep?.text?.trim() && (
           <dl className="cb-lines"><div className="cb-line"><dt>Next step</dt><dd>{brief.lines.nextStep.text.trim()}</dd></div></dl>
         )}
-        {callFacts.length > 0 && (
-          <div className="cb-glance">
-            {callFacts.slice(0, 3).map((fact, index) => (
-              <div className="cb-fact" key={index}>
-                <strong>{fact.text}</strong>
-                <small>{fact.source}{fact.date ? ` · ${shortDate(fact.date)}` : ""}</small>
-              </div>
-            ))}
-          </div>
-        )}
+        <div className="cb-glance" aria-label="Call brief highlights">
+          {callFacts.map((fact, index) => (
+            <div className="cb-fact" key={index}>
+              <strong>{fact.text}</strong>
+              <small>{fact.source}{fact.date ? ` · ${shortDate(fact.date)}` : ""}</small>
+            </div>
+          ))}
+        </div>
         {!brief.goal?.trim() && <dl className="cb-lines">
           {[
             ["situation", "Situation"],
