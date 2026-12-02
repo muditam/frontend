@@ -28,3 +28,27 @@ test('API total includes the 118 categorised customers plus 5 visible No Cohort 
     open.mockRestore();
   }
 });
+
+test('keeps the last verified overview when a refresh fails', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = jest.fn()
+    .mockResolvedValueOnce({
+      ok: true, headers: { get: () => 'application/json' },
+      text: async () => JSON.stringify({
+        combined: { totalActiveCustomers: 12, finished: 2 }, experts: [],
+      }),
+    })
+    .mockResolvedValueOnce({
+      ok: false, status: 503, headers: { get: () => 'application/json' },
+      text: async () => JSON.stringify({ error: 'busy' }),
+    });
+  try {
+    render(<RetentionOverviewCombined />);
+    expect(await screen.findByText(/Total Active: 12/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(await screen.findByText(/Showing the last successful values/)).toBeTruthy();
+    expect(screen.getByText(/Total Active: 12/)).toBeTruthy();
+  } finally {
+    global.fetch = originalFetch;
+  }
+});

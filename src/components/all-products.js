@@ -1,5 +1,5 @@
 // src/pages/AllProducts.jsx
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Box,
   Paper,
@@ -60,6 +60,8 @@ export default function AllProducts() {
   // key: variantId OR title|sku|price
   // value: { month: string, cohort: "Yes"|"No" }
   const [rowInputs, setRowInputs] = useState({});
+  const [saveStates, setSaveStates] = useState({});
+  const saveSequence = useRef({});
 
   // Filters UI state
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -215,56 +217,50 @@ export default function AllProducts() {
   };
 
   const saveMeta = async ({ variantId, title, sku, price, month, cohort }) => {
+    await axios.post(`${API_BASE}/api/products/from-orders/meta`, {
+      variantId,
+      title,
+      sku,
+      price,
+      month,
+      cohort,
+    }, { withCredentials: true });
+    clearCachedData("all-products:");
+    clearCachedData("retention-agent:overview:");
+    clearCachedData("retention-overview-combined:");
+  };
+
+  const saveField = async (k, field, value) => {
+    const row = rows.find((r) => keyFor(r) === k);
+    if (!row) return;
+    const stateKey = `${k}:${field}`;
+    const sequence = (saveSequence.current[stateKey] || 0) + 1;
+    saveSequence.current[stateKey] = sequence;
+    setSaveStates((current) => ({ ...current, [stateKey]: { saving: true, error: "", value } }));
     try {
-      await axios.post(`${API_BASE}/api/products/from-orders/meta`, {
-        variantId,
-        title,
-        sku,
-        price,
-        month,
-        cohort,
-      }, { withCredentials: true });
-      clearCachedData("all-products:");
-      clearCachedData("retention-agent:overview:");
-      clearCachedData("retention-overview-combined:");
-    } catch (e) {
-      console.error("Failed to save product meta:", e);
-    }
-  };
-
-  const handleMonthChange = (k, v) => {
-    setRowInputs((s) => {
-      const next = { ...s, [k]: { ...(s[k] || { cohort: "Yes" }), month: v } };
-      return next;
-    });
-    const row = rows.find((r) => keyFor(r) === k);
-    if (row) {
-      saveMeta({
+      await saveMeta({
         variantId: row.variantId,
         title: row.title,
         sku: row.sku ?? "",
         price: row.price ?? 0,
-        month: v,
+        [field]: value,
       });
+      if (saveSequence.current[stateKey] !== sequence) return;
+      setRowInputs((current) => ({
+        ...current,
+        [k]: { ...(current[k] || { month: "", cohort: "Yes" }), [field]: value },
+      }));
+      setRows((current) => current.map((item) => keyFor(item) === k ? { ...item, [field]: value } : item));
+      setSaveStates((current) => ({ ...current, [stateKey]: { saving: false, error: "", value: null } }));
+    } catch (error) {
+      if (saveSequence.current[stateKey] !== sequence) return;
+      const message = error?.response?.data?.message || "Could not save this setting. Please retry.";
+      setSaveStates((current) => ({ ...current, [stateKey]: { saving: false, error: message, value } }));
     }
   };
 
-  const handleCohortChange = (k, v) => {
-    setRowInputs((s) => {
-      const next = { ...s, [k]: { ...(s[k] || { month: "" }), cohort: v } };
-      return next;
-    });
-    const row = rows.find((r) => keyFor(r) === k);
-    if (row) {
-      saveMeta({
-        variantId: row.variantId,
-        title: row.title,
-        sku: row.sku ?? "",
-        price: row.price ?? 0,
-        cohort: v,
-      });
-    }
-  };
+  const handleMonthChange = (k, v) => saveField(k, "month", v);
+  const handleCohortChange = (k, v) => saveField(k, "cohort", v);
 
   const clearFilters = () => {
     setNameFilter("");
@@ -458,6 +454,8 @@ export default function AllProducts() {
               {pagedRows.map((r, idx) => {
                 const k = keyFor(r);
                 const inputs = rowInputs[k] || { month: "", cohort: "Yes" };
+                const monthSave = saveStates[`${k}:month`] || {};
+                const cohortSave = saveStates[`${k}:cohort`] || {};
                 return (
                   <TableRow
                     key={`${k}-${idx}`}
@@ -475,43 +473,69 @@ export default function AllProducts() {
                       {formatPrice(r.price)}
                     </TableCell>
                     <TableCell>
-                      <Select
-                        size="small"
-                        value={inputs.month}
-                        onChange={(e) => handleMonthChange(k, e.target.value)}
-                        displayEmpty
-                        sx={{
-                          minWidth: 160,
-                          "& .MuiOutlinedInput-notchedOutline": { borderColor: "black" },
-                          "&:hover .MuiOutlinedInput-notchedOutline": { borderColor: "black" },
-                          "&.Mui-focused .MuiOutlinedInput-notchedOutline": { borderColor: "black" },
-                        }}
-                      >
-                        <MenuItem value="">
-                          <em>Select</em>
-                        </MenuItem>
-                        {MONTH_OPTIONS.map((opt) => (
-                          <MenuItem key={opt} value={opt}>
-                            {opt}
-                          </MenuItem>
-                        ))}
-                      </Select>
+                      <Stack spacing={0.5} alignItems="flex-start">
+                        <Stack direction="row" spacing={1} alignItems="center">
+                          <Select
+                            size="small"
+                            value={inputs.month}
+                            onChange={(e) => handleMonthChange(k, e.target.value)}
+                            disabled={monthSave.saving}
+                            displayEmpty
+                            inputProps={{ "aria-label": `Duration for ${r.title || "product"}` }}
+                            sx={{
+                              minWidth: 160,
+                              "& .MuiOutlinedInput-notchedOutline": { borderColor: "black" },
+                              "&:hover .MuiOutlinedInput-notchedOutline": { borderColor: "black" },
+                              "&.Mui-focused .MuiOutlinedInput-notchedOutline": { borderColor: "black" },
+                            }}
+                          >
+                            <MenuItem value="">
+                              <em>Select</em>
+                            </MenuItem>
+                            {MONTH_OPTIONS.map((opt) => (
+                              <MenuItem key={opt} value={opt}>
+                                {opt}
+                              </MenuItem>
+                            ))}
+                          </Select>
+                          {monthSave.saving && <CircularProgress size={18} aria-label="Saving duration" />}
+                        </Stack>
+                        {monthSave.error && (
+                          <Stack direction="row" spacing={0.5} alignItems="center">
+                            <Typography variant="caption" color="error" role="alert">{monthSave.error}</Typography>
+                            <Button size="small" color="error" onClick={() => saveField(k, "month", monthSave.value)}>Retry</Button>
+                          </Stack>
+                        )}
+                      </Stack>
                     </TableCell>
                     <TableCell>
-                      <Select
-                        size="small"
-                        value={inputs.cohort}
-                        onChange={(e) => handleCohortChange(k, e.target.value)}
-                        sx={{
-                          minWidth: 120,
-                          "& .MuiOutlinedInput-notchedOutline": { borderColor: "black" },
-                          "&:hover .MuiOutlinedInput-notchedOutline": { borderColor: "black" },
-                          "&.Mui-focused .MuiOutlinedInput-notchedOutline": { borderColor: "black" },
-                        }}
-                      >
-                        <MenuItem value="Yes">Yes</MenuItem>
-                        <MenuItem value="No">No</MenuItem>
-                      </Select>
+                      <Stack spacing={0.5} alignItems="flex-start">
+                        <Stack direction="row" spacing={1} alignItems="center">
+                          <Select
+                            size="small"
+                            value={inputs.cohort}
+                            onChange={(e) => handleCohortChange(k, e.target.value)}
+                            disabled={cohortSave.saving}
+                            inputProps={{ "aria-label": `Cohort for ${r.title || "product"}` }}
+                            sx={{
+                              minWidth: 120,
+                              "& .MuiOutlinedInput-notchedOutline": { borderColor: "black" },
+                              "&:hover .MuiOutlinedInput-notchedOutline": { borderColor: "black" },
+                              "&.Mui-focused .MuiOutlinedInput-notchedOutline": { borderColor: "black" },
+                            }}
+                          >
+                            <MenuItem value="Yes">Yes</MenuItem>
+                            <MenuItem value="No">No</MenuItem>
+                          </Select>
+                          {cohortSave.saving && <CircularProgress size={18} aria-label="Saving cohort" />}
+                        </Stack>
+                        {cohortSave.error && (
+                          <Stack direction="row" spacing={0.5} alignItems="center">
+                            <Typography variant="caption" color="error" role="alert">{cohortSave.error}</Typography>
+                            <Button size="small" color="error" onClick={() => saveField(k, "cohort", cohortSave.value)}>Retry</Button>
+                          </Stack>
+                        )}
+                      </Stack>
                     </TableCell>
                   </TableRow>
                 );
