@@ -1,6 +1,7 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import CallBriefCard from "./CallBriefCard";
+import ShipmentHistory from './ShipmentHistory';
 
 const brief = {
   patient: { name: "Example patient" },
@@ -25,12 +26,13 @@ function renderCard(value) {
 }
 
 test("renders goal and sourced facts while keeping the script and outcomes", () => {
-  const card = renderCard(brief);
+  const card = renderCard({...brief,glance:[...brief.glance,{text:'Asked about follow-up',source:'Call',date:'2026-11-17'}]});
   expect(card.querySelectorAll(".cb-lines dd")).toHaveLength(1);
   expect(card.querySelector(".cb-lines dd").textContent).toBe(brief.lines.nextStep.text);
   expect(card.querySelector(".cb-goal").textContent).toContain(brief.goal);
-  expect(card.querySelector(".cb-fact").textContent).toContain("Payment pending");
-  expect(card.querySelector(".cb-fact small").textContent).toContain("Order · 17 Nov");
+  expect(card.querySelector(".cb-fact").textContent).toContain("Asked about follow-up");
+  expect(card.querySelector(".cb-fact small").textContent).toContain("Call · 17 Nov");
+  expect(card.textContent).not.toContain('Payment pending');
   expect(card.querySelector(".cb-say p").textContent).toBe(brief.opener);
   expect(card.querySelector(".cb-outcome").textContent).toContain(brief.afterCall[0].label);
 });
@@ -49,24 +51,69 @@ test("shows a refresh hint for older cards without goal or facts", () => {
   expect(Array.from(card.querySelectorAll("dd"), node => node.textContent)).toEqual([
     brief.lines.situation.text, brief.lines.nextStep.text, brief.lines.trust.text,
   ]);
-  expect(card.querySelectorAll(".cb-fact")).toHaveLength(0);
+  expect(card.querySelectorAll(".cb-fact")).toHaveLength(3);
   expect(renderCard(null).innerHTML).toBe("");
 });
 
-test("shows shipment freshness and failed delivery events", () => {
-  const card = renderCard({ ...brief, shipments: [{ orderId: "MA1", status: "RTO Delivered", stale: true,
+test.each([0, 1, 2, 3])("always renders three highlights with %i supported call facts", (count) => {
+  const glance = [
+    { text: "Follow-up on 8 December", source: "Follow-up", date: "2026-12-08" },
+    { text: "Asked about the diet plan", source: "Call", date: "2026-12-02" },
+    { text: "Requested a callback", source: "WhatsApp", date: "2026-12-02" },
+  ].slice(0, count);
+  const card = renderCard({ ...brief, glance, stage: "Follow Up", language: "Hindi" });
+  const highlights = Array.from(card.querySelectorAll(".cb-fact strong"), node => node.textContent);
+  expect(highlights).toHaveLength(3);
+  expect(highlights.slice(0, count)).toEqual(glance.map(fact => fact.text));
+  if (count === 1) expect(highlights).toEqual(["Follow-up on 8 December", "Stage: Follow Up", "Speak Hindi"]);
+  expect(card.textContent).not.toContain("Stage not recorded");
+  expect(card.textContent).not.toContain("Language not recorded");
+});
+
+test("shows honest missing details for an empty older brief and does not change its data", () => {
+  const value = { patient: { name: "Older patient" }, glance: [] };
+  const before = JSON.stringify(value);
+  const card = renderCard(value);
+  expect(Array.from(card.querySelectorAll(".cb-fact strong"), node => node.textContent)).toEqual([
+    "Stage not recorded", "Language not recorded", "Call plan not recorded",
+  ]);
+  expect(JSON.stringify(value)).toBe(before);
+});
+
+test("ignores empty and repeated facts without moving shipment details back into highlights", () => {
+  const card = renderCard({ ...brief, language: "Hindi", glance: [
+    null, { text: "  " }, { text: "Follow-up on 8 December", source: "Follow-up" },
+    { text: " follow-up on 8 December ", source: "Call" }, ...brief.glance,
+  ] });
+  expect(card.querySelectorAll(".cb-fact")).toHaveLength(3);
+  expect(Array.from(card.querySelectorAll(".cb-fact strong"), node => node.textContent)).toEqual([
+    "Follow-up on 8 December", "Speak Hindi", "Call later",
+  ]);
+  expect(card.textContent).not.toContain("Payment pending");
+});
+
+test("keeps shipments and order facts out of the top card but available in source history", () => {
+  const shipments=[{ orderId: "MA1", status: "RTO Delivered", stale: true,
     sourceUpdatedAt: "2026-11-18T10:00:00Z", fetchedAt: "2026-11-20T10:00:00Z",
-    events: [{ status: "Failed delivery attempt", eventAt: "2026-11-18T10:00:00Z" }] }] });
-  expect(card.textContent).toContain("MA1 · RTO Delivered");
-  expect(card.textContent).toContain("Tracking may be stale");
-  expect(card.textContent).toContain("Failed delivery attempt");
+    events: [{ status: "Failed delivery attempt", eventAt: "2026-11-18T10:00:00Z" }] }];
+  const card=renderCard({...brief,shipments});
+  expect(card.querySelector('.cb-shipments')).toBeNull();
+  expect(card.textContent).not.toContain('MA1');
+  const history=document.createElement('div');
+  history.innerHTML=renderToStaticMarkup(<ShipmentHistory shipments={shipments} orderFacts={brief.glance}/>);
+  expect(history.textContent).toContain("MA1 · RTO Delivered");
+  expect(history.textContent).toContain("Tracking may be stale");
+  expect(history.textContent).toContain("Failed delivery attempt");
+  expect(history.textContent).toContain('Payment pending');
+  expect(history.textContent).toContain('Order · 17 Nov');
 });
 
 test("shows only the latest shipment summary above collapsed details", () => {
-  const card = renderCard({ ...brief, shipments: [
+  const card = document.createElement('div');
+  card.innerHTML=renderToStaticMarkup(<ShipmentHistory shipments={[
     { orderId: "MA1", status: "In Transit", latestEventAt: "2026-11-18T10:00:00Z" },
     { orderId: "MA2", status: "Delivered", latestEventAt: "2026-11-20T10:00:00Z" },
-  ] });
+  ]}/>);
   expect(card.querySelector(".cb-shipments > p").textContent).toBe("MA2 · Delivered");
   expect(card.querySelector(".cb-shipments > details").open).toBe(false);
   expect(card.querySelectorAll(".cb-shipments > p")).toHaveLength(1);
