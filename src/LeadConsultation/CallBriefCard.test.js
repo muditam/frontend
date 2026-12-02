@@ -51,8 +51,45 @@ test("shows a refresh hint for older cards without goal or facts", () => {
   expect(Array.from(card.querySelectorAll("dd"), node => node.textContent)).toEqual([
     brief.lines.situation.text, brief.lines.nextStep.text, brief.lines.trust.text,
   ]);
-  expect(card.querySelectorAll(".cb-fact")).toHaveLength(0);
+  expect(card.querySelectorAll(".cb-fact")).toHaveLength(3);
   expect(renderCard(null).innerHTML).toBe("");
+});
+
+test.each([0, 1, 2, 3])("always renders three highlights with %i supported call facts", (count) => {
+  const glance = [
+    { text: "Follow-up on 8 December", source: "Follow-up", date: "2026-12-08" },
+    { text: "Asked about the diet plan", source: "Call", date: "2026-12-02" },
+    { text: "Requested a callback", source: "WhatsApp", date: "2026-12-02" },
+  ].slice(0, count);
+  const card = renderCard({ ...brief, glance, stage: "Follow Up", language: "Hindi" });
+  const highlights = Array.from(card.querySelectorAll(".cb-fact strong"), node => node.textContent);
+  expect(highlights).toHaveLength(3);
+  expect(highlights.slice(0, count)).toEqual(glance.map(fact => fact.text));
+  if (count === 1) expect(highlights).toEqual(["Follow-up on 8 December", "Stage: Follow Up", "Speak Hindi"]);
+  expect(card.textContent).not.toContain("Stage not recorded");
+  expect(card.textContent).not.toContain("Language not recorded");
+});
+
+test("shows honest missing details for an empty older brief and does not change its data", () => {
+  const value = { patient: { name: "Older patient" }, glance: [] };
+  const before = JSON.stringify(value);
+  const card = renderCard(value);
+  expect(Array.from(card.querySelectorAll(".cb-fact strong"), node => node.textContent)).toEqual([
+    "Stage not recorded", "Language not recorded", "Call plan not recorded",
+  ]);
+  expect(JSON.stringify(value)).toBe(before);
+});
+
+test("ignores empty and repeated facts without moving shipment details back into highlights", () => {
+  const card = renderCard({ ...brief, language: "Hindi", glance: [
+    null, { text: "  " }, { text: "Follow-up on 8 December", source: "Follow-up" },
+    { text: " follow-up on 8 December ", source: "Call" }, ...brief.glance,
+  ] });
+  expect(card.querySelectorAll(".cb-fact")).toHaveLength(3);
+  expect(Array.from(card.querySelectorAll(".cb-fact strong"), node => node.textContent)).toEqual([
+    "Follow-up on 8 December", "Speak Hindi", "Call later",
+  ]);
+  expect(card.textContent).not.toContain("Payment pending");
 });
 
 test("keeps shipments and order facts out of the top card but available in source history", () => {
