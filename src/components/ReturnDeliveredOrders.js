@@ -28,7 +28,7 @@ import {
 import LocalShippingOutlinedIcon from "@mui/icons-material/LocalShippingOutlined";
 import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
 import Inventory2OutlinedIcon from "@mui/icons-material/Inventory2Outlined";
-import VerifiedOutlinedIcon from "@mui/icons-material/VerifiedOutlined";
+import { readAgentReturnsUser, returnsProvenance } from "../utils/agentReturnsState";
 import ErrorOutlineOutlinedIcon from "@mui/icons-material/ErrorOutlineOutlined";
 
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
@@ -123,12 +123,15 @@ const ReturnDeliveredOrders = () => {
   const [error, setError] = useState("");
   const [checkedAt, setCheckedAt] = useState("");
   const [statusGroup, setStatusGroup] = useState("all");
+  const [source, setSource] = useState(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const requestSequence = useRef(0);
   const activeRequest = useRef(null);
   const compactLayout = useMediaQuery("(max-width:1099px)");
 
-  const user = JSON.parse(sessionStorage.getItem("user") || "null");
+  const user = readAgentReturnsUser();
   const agentName = user?.fullName || "";
+  const provenance = returnsProvenance(source);
 
   const fetchData = async (
     selectedPage = page,
@@ -136,7 +139,7 @@ const ReturnDeliveredOrders = () => {
     group = statusGroup,
     refresh = false
   ) => {
-    if (!agentName) return;
+    if (!agentName || sessionExpired) return;
     const requestId = requestSequence.current + 1;
     requestSequence.current = requestId;
     activeRequest.current?.abort();
@@ -166,7 +169,8 @@ const ReturnDeliveredOrders = () => {
 
       setRows(Array.isArray(response.data.data) ? response.data.data : []);
       setTotal(nextTotal);
-      setCheckedAt(response.data.checkedAt || new Date().toISOString());
+      setSource({ source: response.data.source, sourceCounts: response.data.sourceCounts, data: response.data.data || [] });
+      setCheckedAt(response.data.checkedAt || "");
     } catch (requestError) {
       if (
         controller.signal.aborted ||
@@ -176,6 +180,11 @@ const ReturnDeliveredOrders = () => {
         return;
       }
       console.error("Failed to load RTO orders", requestError);
+      if (requestError?.response?.status === 401) {
+        try { sessionStorage.removeItem('user'); } catch { /* Storage unavailable. */ }
+        setSessionExpired(true);
+      }
+      setSource(null);
       setRows([]);
       setTotal(0);
       setCheckedAt("");
@@ -216,10 +225,12 @@ const ReturnDeliveredOrders = () => {
     fetchData(0, newSize, statusGroup);
   };
 
-  if (!agentName) {
+  if (!agentName || sessionExpired) {
     return (
       <Box sx={{ p: 3 }}>
-        <Alert severity="warning">No logged-in user was found.</Alert>
+        <Alert severity="warning" action={<Button href="/login" color="inherit">Sign in</Button>}>
+          Your session is unavailable or expired. Please sign in again.
+        </Alert>
       </Box>
     );
   }
@@ -299,14 +310,9 @@ const ReturnDeliveredOrders = () => {
                 ) : (
                   <Chip
                     size="small"
-                    icon={<VerifiedOutlinedIcon />}
-                    label="Live ShipTrack data"
-                    sx={{
-                      color: "#087A55",
-                      bgcolor: "#E7F7F0",
-                      fontWeight: 650,
-                      "& .MuiChip-icon": { color: "#087A55" },
-                    }}
+                    label={provenance.label}
+                    color={provenance.color}
+                    variant="outlined"
                   />
                 )}
               </Stack>
@@ -319,7 +325,7 @@ const ReturnDeliveredOrders = () => {
                   color="text.secondary"
                   sx={{ display: "block", mt: 0.25 }}
                 >
-                  Last checked {new Date(checkedAt).toLocaleTimeString("en-IN", {
+                  Data retrieved {new Date(checkedAt).toLocaleTimeString("en-IN", {
                     hour: "2-digit",
                     minute: "2-digit",
                   })}
@@ -499,6 +505,9 @@ const ReturnDeliveredOrders = () => {
                       </Stack>
 
                       <Stack direction="row" alignItems="center" spacing={1}>
+                        {row.shipmentStatusSource === "historical_lms" && (
+                          <Typography variant="caption" color="warning.main">Historical LMS data · current tracking unavailable</Typography>
+                        )}
                         <Avatar
                           sx={{
                             width: 32,
@@ -638,6 +647,9 @@ const ReturnDeliveredOrders = () => {
                       </Typography>
                     </TableCell>
                     <TableCell sx={{ width: 190 }}>
+                      {row.shipmentStatusSource === "historical_lms" && (
+                        <Typography variant="caption" color="warning.main" sx={{ display: "block" }}>Historical LMS data · current tracking unavailable</Typography>
+                      )}
                       <Chip
                         size="small"
                         variant="outlined"

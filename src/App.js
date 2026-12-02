@@ -115,6 +115,7 @@ import DieticianProfileManager from "./pages/DieticianProfileManager";
 import PaymentLinkPage from "./pages/PaymentLinkPage";
 import OrderLinksPage from "./pages/retention/OrderLinksPage";
 import ApiDocumentationPage from "./pages/ApiDocumentationPage";
+import { readAgentReturnsUser } from "./utils/agentReturnsState";
 
 function DieticianProfileAccessRoute({ children }) {
   const storedUser = sessionStorage.getItem("user");
@@ -132,6 +133,10 @@ function AppLayout() {
   const isOrderLinkRoute = location.pathname.startsWith("/order-link/");
   const isWhatsAppChatRoute = location.pathname === "/whatsaap/chat";
   const isOnlineOrdersRoute = location.pathname === "/online-orders";
+
+  if (location.pathname.toLowerCase() === "/agent-return" && !readAgentReturnsUser()) {
+    return <Navigate to="/login" replace />;
+  }
 
   return (
     <div>
