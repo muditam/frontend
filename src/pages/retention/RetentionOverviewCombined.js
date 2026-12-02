@@ -33,6 +33,7 @@ const withUnknownTotal = (counts = {}) => ({
 export default function RetentionOverviewCombined() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [lookbackDays] = useState(540);
   const [expertSummary, setExpertSummary] = useState({ combined: {}, experts: [] });
   const [sortBy, setSortBy] = useState("totalActiveCustomers");
@@ -89,9 +90,9 @@ export default function RetentionOverviewCombined() {
         combined: withUnknownTotal(json?.combined || {}),
         experts: Array.isArray(json?.experts) ? json.experts.map(withUnknownTotal) : [],
       });
+      setHasLoaded(true);
     } catch (e) {
       setError(String(e.message || e));
-      setExpertSummary({ combined: {}, experts: [] });
     } finally {
       setLoading(false);
     }
@@ -173,14 +174,20 @@ export default function RetentionOverviewCombined() {
 
           <Divider sx={{ my: 2 }} />
 
-          {error && <Alert severity="error" sx={{ mb: 2 }}>Failed to load data: {error}</Alert>}
+          {error && (
+            <Alert severity="error" sx={{ mb: 2 }}>
+              {hasLoaded
+                ? `Latest data could not be refreshed. Showing the last successful values. ${error}`
+                : `Retention overview is unavailable. ${error}`}
+            </Alert>
+          )}
 
-          {loading ? (
+          {loading && !hasLoaded ? (
             <Stack direction="row" spacing={1} alignItems="center" sx={{ py: 4 }}>
               <CircularProgress size={20} />
               <Typography variant="body2">Loading combined retention overview…</Typography>
             </Stack>
-          ) : error ? null : (
+          ) : !hasLoaded ? null : (
             <>
               {expertSummary.ownershipConflicts > 0 && (
                 <Alert severity="warning" sx={{ mb: 2 }}>

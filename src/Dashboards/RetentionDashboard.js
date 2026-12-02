@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import IncentiveSummarySection from "../components/IncentiveSummarySection";
 import RetentionNoCohortSummary from "../components/RetentionNoCohortSummary";
@@ -282,6 +282,9 @@ const RetentionAgentDashboard = () => {
 
  const [todayMetrics, setTodayMetrics] = useState({});
  const [followupMetrics, setFollowupMetrics] = useState({});
+ const [summaryLoaded, setSummaryLoaded] = useState(false);
+ const [summaryError, setSummaryError] = useState("");
+ const summaryLoadedRef = useRef(false);
  const [shipmentSummary, setShipmentSummary] = useState([]);
 
 
@@ -323,6 +326,7 @@ const RetentionAgentDashboard = () => {
 
  const fetchAllSummaryData = useCallback(async (agentName, agentEmail, startDate, endDate) => {
    setLoadingMain(true);
+   setSummaryError("");
    try {
      const [todaySummaryData, followupData] = await getCachedData(
        `retention-agent:summary:v4:${agentName}:${agentEmail || ""}:${startDate}:${endDate}`,
@@ -362,10 +366,13 @@ const RetentionAgentDashboard = () => {
 
      setTodayMetrics(todaySummaryData || {});
      setFollowupMetrics(followupData || {});
+     setSummaryLoaded(true);
+     summaryLoadedRef.current = true;
    } catch (error) {
      console.error("Error fetching today/followup data:", error);
-     setTodayMetrics({});
-     setFollowupMetrics({});
+     setSummaryError(summaryLoadedRef.current
+       ? "Latest dashboard counts could not be refreshed. Showing the last successful values."
+       : "Dashboard counts are temporarily unavailable. Please refresh to try again.");
    } finally {
      setLoadingMain(false);
    }
@@ -604,6 +611,7 @@ const RetentionAgentDashboard = () => {
  const summaryHeading = useMemo(() => getSummaryHeading(selectedRange), [selectedRange]);
 
 
+ const summaryUnavailable = !summaryLoaded && (loadingMain || Boolean(summaryError));
  const todayCards = [
    {
      label: "Active Customers",
@@ -612,17 +620,17 @@ const RetentionAgentDashboard = () => {
    },
    {
      label: salesDoneLabel,
-     value: Number(todayMetrics.salesDone || 0).toLocaleString("en-IN"),
+     value: summaryUnavailable ? "—" : Number(todayMetrics.salesDone || 0).toLocaleString("en-IN"),
      sub: "Confirmed conversions",
    },
    {
      label: "Total Sales",
-     value: `₹${Number(todayMetrics.totalSales || 0).toFixed(2)}`,
+     value: summaryUnavailable ? "—" : `₹${Number(todayMetrics.totalSales || 0).toFixed(2)}`,
      sub: "Gross revenue",
    },
    {
      label: "Average Order Value",
-     value: `₹${Number(todayMetrics.avgOrderValue || 0).toFixed(2)}`,
+     value: summaryUnavailable ? "—" : `₹${Number(todayMetrics.avgOrderValue || 0).toFixed(2)}`,
      sub: "",
    },
  ];
@@ -650,21 +658,21 @@ const RetentionAgentDashboard = () => {
  const deliveredShipmentCount = Number(deliveredShipmentRow?.count || 0);
 
 
- const conversionRate = Number(retentionOverviewMine.totalActiveCustomers || 0)
+ const conversionRate = summaryUnavailable ? null : Number(retentionOverviewMine.totalActiveCustomers || 0)
    ? ((Number(todayMetrics.salesDone || 0) / Number(retentionOverviewMine.totalActiveCustomers || 1)) * 100).toFixed(2)
    : "0.00";
 
 
  const followupCoverage = Number(followupMetrics.followupToday || 0) + Number(followupMetrics.followupTomorrow || 0);
- const followupCoverageRate = totalFollowupVolume
+ const followupCoverageRate = summaryUnavailable ? null : totalFollowupVolume
    ? ((followupCoverage / totalFollowupVolume) * 100).toFixed(1)
    : "0.0";
 
 
  const executiveKpis = [
-   { label: "Conversion Rate", value: `${conversionRate}%`, tone: "rd-chip-blue" },
+   { label: "Conversion Rate", value: conversionRate === null ? "—" : `${conversionRate}%`, tone: "rd-chip-blue" },
    { label: "Delivered Shipments", value: deliveredShipmentCount.toLocaleString("en-IN"), tone: "rd-chip-teal" },
-   { label: "Followup Coverage", value: `${followupCoverageRate}%`, tone: "rd-chip-violet" },
+   { label: "Followup Coverage", value: followupCoverageRate === null ? "—" : `${followupCoverageRate}%`, tone: "rd-chip-violet" },
    { label: "Live Range", value: selectedRange, tone: "rd-chip-gold" },
  ];
 
@@ -788,6 +796,7 @@ const RetentionAgentDashboard = () => {
          <div className="rd-section-head">
            <h2>{summaryHeading}</h2>
          </div>
+         {summaryError && <p role="alert">{summaryError}</p>}
          <div className="rd-card-grid rd-grid-4">
            {todayCards.map((card) => (
              <button
@@ -913,7 +922,9 @@ const RetentionAgentDashboard = () => {
                <span className="rd-icon">{iconForMetric(card.label)}</span>
                <span className="rd-label">{card.label}</span>
                <span className="rd-value">
-                 {Number(followupMetrics?.[card.key] || 0).toLocaleString("en-IN")}
+                 {summaryUnavailable
+                   ? "—"
+                   : Number(followupMetrics?.[card.key] || 0).toLocaleString("en-IN")}
                </span>
              </button>
            ))}
