@@ -21,6 +21,7 @@ import {
 } from "@mui/material";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import { clearCachedData, getCachedData } from "../../utils/apiCache";
+import RetentionNoCohortSummary from "../../components/RetentionNoCohortSummary";
 
 const RETENTION_OVERVIEW_CACHE_TTL_MS = 30 * 1000;
 const UNKNOWN_BUCKETS = [["unknown", "Unknown"], ["noCohortProducts", "No cohort products"]];
@@ -84,6 +85,7 @@ export default function RetentionOverviewCombined() {
         RETENTION_OVERVIEW_CACHE_TTL_MS
       );
       setExpertSummary({
+        ownershipConflicts: Number(json?.ownershipConflicts || 0),
         combined: withUnknownTotal(json?.combined || {}),
         experts: Array.isArray(json?.experts) ? json.experts.map(withUnknownTotal) : [],
       });
@@ -180,6 +182,13 @@ export default function RetentionOverviewCombined() {
             </Stack>
           ) : error ? null : (
             <>
+              {expertSummary.ownershipConflicts > 0 && (
+                <Alert severity="warning" sx={{ mb: 2 }}>
+                  {expertSummary.ownershipConflicts} customers have conflicting expert assignments with no clear latest owner.
+                  They are excluded from expert totals until ownership is confirmed. Review Duplicate Numbers,
+                  then use Lead Migration to assign the customer’s duplicate leads to the correct Health Expert.
+                </Alert>
+              )}
               <Card sx={{ borderRadius: 2, border: "1px solid #E2E8F0", mb: 2 }}>
                 <CardContent sx={{ p: 1.5 }}>
                   <Typography sx={{ fontWeight: 800, color: "#0F172A", mb: 1 }}>
@@ -239,6 +248,8 @@ export default function RetentionOverviewCombined() {
                       </Grid>
                     ))}
                   </Grid>
+                  <RetentionNoCohortSummary count={expertSummary?.combined?.noCohortProducts}
+                    onOpen={() => openCategoryInNewTab("noCohortProducts")} />
                 </CardContent>
               </Card>
 

@@ -112,6 +112,7 @@ export default function AllProducts() {
         cacheKey,
         async () => {
           const res = await axios.get(`${API_BASE}/api/products/from-orders`, {
+            withCredentials: true,
             params: {
               page: 1,
               limit: 5000,
@@ -222,7 +223,7 @@ export default function AllProducts() {
         price,
         month,
         cohort,
-      });
+      }, { withCredentials: true });
       clearCachedData("all-products:");
       clearCachedData("retention-agent:overview:");
       clearCachedData("retention-overview-combined:");

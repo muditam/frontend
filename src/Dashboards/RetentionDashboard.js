@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import IncentiveSummarySection from "../components/IncentiveSummarySection";
+import RetentionNoCohortSummary from "../components/RetentionNoCohortSummary";
 import "./RetentionDashboard.css";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import { Skeleton } from "@mui/material";
@@ -296,6 +297,7 @@ const RetentionAgentDashboard = () => {
    next10to20Days: 0,
    supply20PlusDays: 0,
    unknown: 0,
+   noCohortProducts: 0,
  });
  const [retentionOverviewLoading, setRetentionOverviewLoading] = useState(true);
  const [retentionOverviewError, setRetentionOverviewError] = useState("");
@@ -337,6 +339,7 @@ const RetentionAgentDashboard = () => {
                page: 1,
                limit: 1,
                retentionStatus: "Active",
+               countsOnly: true,
              },
            }),
          ]);
@@ -541,6 +544,7 @@ const RetentionAgentDashboard = () => {
          next10to20Days: Number(mine?.next10to20Days || 0),
          supply20PlusDays: Number(mine?.supply20PlusDays || 0),
          unknown: Number(mine?.unknown ?? (Number(mine?.durationUnknown || 0) + Number(mine?.orderDataUnavailable || 0))),
+         noCohortProducts: Number(mine?.noCohortProducts || 0),
        });
      } catch (error) {
        console.error("Error fetching retention overview for logged-in user:", error);
@@ -887,6 +891,10 @@ const RetentionAgentDashboard = () => {
              </>
            )}
          </section>
+         {!retentionOverviewLoading && !retentionOverviewError && (
+           <RetentionNoCohortSummary count={retentionOverviewMine.noCohortProducts}
+             onOpen={() => openOverviewCategoryInNewTab("noCohortProducts")} />
+         )}
        </section>
 
 
