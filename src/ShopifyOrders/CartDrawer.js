@@ -46,6 +46,7 @@ import ReactConfetti from "react-confetti";
 import axios from "axios";
 import { withSellableInventory } from "../utils/productInventory";
 import getOrderLinkUtm from "../utils/orderLinkUtm";
+import { roundMoney } from "../utils/money";
 
 import {
   addToCart,
@@ -69,6 +70,7 @@ import {
   setTransactionId,
   setCustomerName,
   setCustomerId,
+  setTrustedCustomerIdentity,
   setBillingSameAsShipping,
   updateCartItemQuantity,
 } from "../features/cart/cartSlice";
@@ -164,6 +166,11 @@ const dateInputValueDaysFromToday = (days) => {
   return `${year}-${month}-${day}`;
 };
 
+const splitCustomerName = (fullName) => {
+  const [firstName = "", ...lastNameParts] = String(fullName || "").trim().split(/\s+/).filter(Boolean);
+  return { firstName, lastName: lastNameParts.join(" ") };
+};
+
 // Consistent style for buttons
 const buttonStyle = {
   textTransform: "none",
@@ -175,6 +182,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
   const dispatch = useDispatch();
   const checkoutApiOrigin = repunchSource ? API_ORIGIN : "https://muditamleads-14f32a10d7f7.herokuapp.com";
   const [repunchError, setRepunchError] = useState("");
+  const [repunchIdentityLoading, setRepunchIdentityLoading] = useState(Boolean(repunchSource));
   const [transactionIdError, setTransactionIdError] = useState("");
   const [repunchLocked, setRepunchLocked] = useState(false);
   const [prefillWarning, setPrefillWarning] = useState("");
@@ -269,17 +277,35 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     cart,
   });
   const orderLinkCustomerFingerprint = JSON.stringify({ phoneNumber, customerId, customerName });
+
+  useEffect(() => {
+    if (!repunchSource) return;
+    const controller = new AbortController();
+    setRepunchIdentityLoading(true);
+    axios.get(`${API_ORIGIN}/api/repunch-orders/${encodeURIComponent(repunchSource._id)}/customer-identity`, {
+      withCredentials: true,
+      signal: controller.signal,
+    }).then(({ data }) => {
+      if (!controller.signal.aborted) dispatch(setTrustedCustomerIdentity(data));
+    }).catch((error) => {
+      if (!controller.signal.aborted) setRepunchError(error.response?.data?.message || "Unable to verify the original Shopify customer.");
+    }).finally(() => {
+      if (!controller.signal.aborted) setRepunchIdentityLoading(false);
+    });
+    return () => controller.abort();
+  }, [dispatch, repunchSource]);
   const previousOrderLinkInputs = React.useRef("");
   const previousOrderLinkCustomer = React.useRef("");
 
   useEffect(() => {
+    if (repunchSource) return;
     if (previousOrderLinkCustomer.current && previousOrderLinkCustomer.current !== orderLinkCustomerFingerprint) {
       setOrderLinkUrl("");
       setOrderLinkId("");
       setCopyStatus("Customer changed. Create a new 7-day link before sharing.");
     }
     previousOrderLinkCustomer.current = orderLinkCustomerFingerprint;
-  }, [orderLinkCustomerFingerprint]);
+  }, [orderLinkCustomerFingerprint, repunchSource]);
 
   useEffect(() => {
     if (previousOrderLinkInputs.current && previousOrderLinkInputs.current !== orderLinkInputsFingerprint && orderLinkUrl) {
@@ -415,10 +441,10 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     }
     // Clear addresses & phone
     dispatch(setAddresses([]));
-    dispatch(setPhoneNumber(""));
-    dispatch(setCustomerId(""));
-    dispatch(setCustomerName(""));
-    dispatch(setNewAddress({}));
+    dispatch(setPhoneNumber(repunchSource ? phoneNumber : ""));
+    dispatch(setCustomerId(repunchSource ? customerId : ""));
+    dispatch(setCustomerName(repunchSource ? customerName : ""));
+    dispatch(setNewAddress(repunchSource ? { fullName: customerName, phone: phoneNumber } : {}));
     dispatch(setConfirmedAddress(null));
     dispatch(setAddressConfirmed(false));
     // Clear payment link & transaction
@@ -465,8 +491,8 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
   const calculateSubTotal = () =>
     cart.reduce((total, item) => total + item.variant.price * item.quantity, 0);
 
-  const subTotal = calculateSubTotal();
-  const finalTotal = subTotal + shippingCost - appliedDiscount;
+  const subTotal = roundMoney(calculateSubTotal());
+  const finalTotal = roundMoney(subTotal + roundMoney(shippingCost) - roundMoney(appliedDiscount));
 
   // ----- DISCOUNT LOGIC -----
   const handleOpenDiscountModal = () => {
@@ -487,13 +513,9 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     if (discountType === "amount") {
       discountAmount = numericValue;
     } else if (discountType === "percentage") {
-      // Keep the exact percentage. Rounding here would record a discount that
-      // does not tie back to the agreed rate in accounting. A fractional total
-      // is fine: collect it through the app-generated payment link so the
-      // captured amount matches it to the paisa.
       discountAmount = (subTotal * numericValue) / 100;
     }
-    dispatch(setAppliedDiscount(discountAmount));
+    dispatch(setAppliedDiscount(roundMoney(discountAmount)));
     dispatch(setDiscountModalOpen(false));
   };
 
@@ -520,6 +542,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
 
   // ----- PHONE CHECK & ADDRESSES -----
   const handleCheckPhone = async () => {
+    if (repunchSource) return;
     try {
       setCustomerPromptMessage("");
       setCustomerPopupError("");
@@ -682,6 +705,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
 
   // Update new address form fields
   const handleNewAddressChange = (field, value) => {
+    if (repunchSource && ["fullName", "phone"].includes(field)) return;
     dispatch(setNewAddress({ [field]: value }));
   };
 
@@ -727,6 +751,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     } else {
       finalAddr = { ...newAddress, valid: true };
     }
+    if (repunchSource) finalAddr = { ...finalAddr, fullName: customerName, phone: phoneNumber };
     dispatch(setConfirmedAddress(finalAddr));
     dispatch(setAddressConfirmed(true));
   };
@@ -738,6 +763,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
   };
 
   const handleChangeEditAddress = (field, value) => {
+    if (repunchSource && ["fullName", "phone"].includes(field)) return;
     setEditAddressData((prev) => ({ ...prev, [field]: value }));
   };
 
@@ -915,9 +941,11 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     setTransactionIdError("");
     setIsOrderLoading(true);
 
+    const { firstName, lastName } = splitCustomerName(confirmedAddress?.fullName);
+
     const shippingAddress = {
-      firstName: confirmedAddress?.fullName?.split(" ")[0] || "",
-      lastName: confirmedAddress?.fullName?.split(" ")[1] || "",
+      firstName,
+      lastName,
       address1: confirmedAddress?.address1 || "",
       address2: confirmedAddress?.address2 || "",
       city: confirmedAddress?.city || "",
@@ -930,8 +958,8 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     const billingAddress = billingSameAsShipping
       ? { ...shippingAddress }
       : {
-        firstName: confirmedAddress?.fullName?.split(" ")[0] || "",
-        lastName: confirmedAddress?.fullName?.split(" ")[1] || "",
+        firstName,
+        lastName,
         address1: confirmedAddress?.address1 || "",
         address2: confirmedAddress?.address2 || "",
         city: confirmedAddress?.city || "",
@@ -956,22 +984,19 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
         paymentMethod === "Partial Paid" ? Number(partialPaidAmount || 0) : 0,
 
       // ✅ NEW: useful for backend validations/remaining calculation
-      orderTotal: Math.max(0, Number(finalTotal || 0)),
+      orderTotal: Math.max(0, roundMoney(finalTotal)),
 
       transactionId: transactionId || "",
       customerId: customerId,
-      shippingCost: shippingCost,
-      appliedDiscount: appliedDiscount,
+      shippingCost: roundMoney(shippingCost),
+      appliedDiscount: roundMoney(appliedDiscount),
+      discountType,
+      discountPercent:
+        discountType === "percentage" ? Number(discountValue) || 0 : 0,
     };
 
     try {
       if (repunchSource) {
-        // A prefilled RTO address can be confirmed without pressing Check.
-        // Resolve the existing customer before reusing normal order creation.
-        if (!orderData.customerId && phoneNumber) {
-          const customerResponse = await axios.get(`${checkoutApiOrigin}/api/shopify/customer`, { params: { phone: phoneNumber }, withCredentials: true });
-          if (customerResponse.data?.id) orderData.customerId = customerResponse.data.id;
-        }
         const response = await axios.post(`${API_ORIGIN}/api/repunch-orders/${repunchSource._id}`, orderData, { withCredentials: true });
         setRepunchLocked(true);
         onOrderCreated?.(response.data.order);
@@ -1028,14 +1053,15 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
       console.error("Error placing order:", error);
       if (repunchSource) {
         setRepunchError(error.response?.data?.message || "Unable to confirm the repunch. Refresh the order list before trying again.");
-        if (!error.response || error.response.status === 409 || error.response.status >= 500) setRepunchLocked(true);
+        const outcomeFlag = error.response?.data?.orderOutcomeUncertain;
+        if (!error.response || outcomeFlag === true || (outcomeFlag === undefined && error.response.status === 409)) setRepunchLocked(true);
         onRepunchError?.();
       } else {
         // Surface the server's reason. Without this the drawer failed silently
         // and agents saw nothing but a console error.
         const serverMessage =
-          error.response?.data?.message ||
           error.response?.data?.error ||
+          error.response?.data?.message ||
           error.message;
         // Shown inline under the Transaction ID field, which is what the agent
         // has to change. No banner.
@@ -1224,6 +1250,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
           <IconButton
             size="small"
             color="error"
+            aria-label="Reset checkout"
             onClick={handleResetAll}
             disabled={Boolean(repunchSource) && isOrderLoading}
             sx={{ ml: 1 }}
@@ -1705,13 +1732,15 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
               <Typography variant="h6" sx={{ mb: 2 }}>
                 Payment Options
               </Typography>
+              {repunchSource && <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Customer name and phone are locked to the original RTO order.</Typography>}
               <Box sx={{ display: "flex", mb: 2 }}>
                 <TextField
                   label="Enter Mobile Number"
+                  InputProps={{ readOnly: Boolean(repunchSource) }}
                   variant="outlined"
                   value={phoneNumber}
                   onChange={(e) =>
-                    dispatch(
+                    !repunchSource && dispatch(
                       setPhoneNumber(e.target.value)
                     )
                   }
@@ -1721,6 +1750,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                 <Button
                   variant="contained"
                   onClick={handleCheckPhone}
+                  disabled={Boolean(repunchSource)}
                   sx={buttonStyle}
                 >
                   Check
@@ -1741,7 +1771,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                 </Box>
               )}
 
-              {customerId && customerName && (
+              {(customerId || repunchSource) && customerName && (
                 <Box sx={{ mb: 2 }}>
                   <TextField
                     label="Customer Name"
@@ -1756,7 +1786,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                   <TextField
                     label="Customer ID"
                     fullWidth
-                    value={customerId}
+                    value={repunchIdentityLoading ? "Checking original order…" : customerId}
                     InputProps={{
                       readOnly: true,
                     }}
@@ -1926,6 +1956,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                             fullWidth
                             size="small"
                             margin="dense"
+                            InputProps={{ readOnly: Boolean(repunchSource) }}
                             value={editAddressData.fullName || ""}
                             onChange={(e) => handleChangeEditAddress("fullName", e.target.value)}
                           />
@@ -1934,6 +1965,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                             fullWidth
                             size="small"
                             margin="dense"
+                            InputProps={{ readOnly: Boolean(repunchSource) }}
                             value={editAddressData.phone || ""}
                             onChange={(e) => handleChangeEditAddress("phone", e.target.value)}
                           />
@@ -1942,7 +1974,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                             fullWidth
                             size="small"
                             margin="dense"
-                            value={editAddressData.address1 || ""}
+                                    value={editAddressData.address1 || ""}
                             onChange={(e) => handleChangeEditAddress("address1", e.target.value)}
                           />
                           <TextField
@@ -1950,7 +1982,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                             fullWidth
                             size="small"
                             margin="dense"
-                            value={editAddressData.address2 || ""}
+                                    value={editAddressData.address2 || ""}
                             onChange={(e) => handleChangeEditAddress("address2", e.target.value)}
                           />
                           <TextField
@@ -1958,14 +1990,14 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                             fullWidth
                             size="small"
                             margin="dense"
-                            value={editAddressData.city || ""}
+                                    value={editAddressData.city || ""}
                             onChange={(e) => handleChangeEditAddress("city", e.target.value)}
                           />
                           <Select
                             fullWidth
                             size="small"
                             margin="dense"
-                            value={editAddressData.state || ""}
+                                    value={editAddressData.state || ""}
                             onChange={(e) =>
                               handleChangeEditAddress("state", e.target.value)
                             }
@@ -1983,7 +2015,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                             fullWidth
                             size="small"
                             margin="dense"
-                            value={editAddressData.pincode || ""}
+                                    value={editAddressData.pincode || ""}
                             onChange={(e) =>
                               handleChangeEditAddress("pincode", e.target.value)
                             }
@@ -1993,7 +2025,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                             fullWidth
                             size="small"
                             margin="dense"
-                            value={editAddressData.country || ""}
+                                    value={editAddressData.country || ""}
                             onChange={(e) =>
                               handleChangeEditAddress("country", e.target.value)
                             }
@@ -2064,6 +2096,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                   <FormControlLabel
                     control={
                       <Checkbox
+                        disabled={Boolean(repunchSource)}
                         checked={copyNamePhoneChecked}
                         onChange={(e) => setCopyNamePhoneChecked(e.target.checked)}
                       />
@@ -2075,6 +2108,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                     fullWidth
                     size="small"
                     margin="dense"
+                    InputProps={{ readOnly: Boolean(repunchSource) }}
                     value={newAddress.fullName || ""}
                     onChange={(e) => handleNewAddressChange("fullName", e.target.value)}
                   />
@@ -2083,6 +2117,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                     fullWidth
                     size="small"
                     margin="dense"
+                    InputProps={{ readOnly: Boolean(repunchSource) }}
                     value={newAddress.phone || ""}
                     onChange={(e) => handleNewAddressChange("phone", e.target.value)}
                   />
@@ -2383,6 +2418,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                         disabled={
                           isOrderLoading ||
                           (Boolean(repunchSource) && (repunchLocked || !cart.length || Number(finalTotal) <= 0)) ||
+                          (Boolean(repunchSource) && repunchIdentityLoading) ||
                           !confirmedAddress ||
                           (isFutureOrder && !futureOrderDate) ||
                           (paymentMethod === "Prepaid" && transactionId.trim() === "") ||
