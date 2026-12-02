@@ -310,14 +310,17 @@ export default function AcquisitionTicketingLeads() {
                     ? storedAssignedExpert || selectedAgent
                     : "";
                   const readOnlyExpert = existingExpert || unavailableAssignedExpert;
+                  const persistedHandoffStatus = String(lead.existingExpert?.handoffStatus || "");
                   const persistedHandoffFailure =
-                    lead.existingExpert?.handoffStatus === "failed"
+                    ["pending", "failed"].includes(persistedHandoffStatus)
                       ? {
                           assignedTo: selectedAgent,
                           retryable: lead.existingExpert?.handoffRetryable === true,
                           message:
                             lead.existingExpert?.handoffReason ||
-                            "Consultation details could not be saved. Retry the handoff.",
+                            (persistedHandoffStatus === "pending"
+                              ? "Consultation handoff did not finish. Retry the handoff."
+                              : "Consultation details could not be saved. Retry the handoff."),
                         }
                       : null;
                   const handoffFailure = handoffFailures[lead.id] || persistedHandoffFailure;
