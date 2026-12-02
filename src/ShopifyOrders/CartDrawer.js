@@ -220,6 +220,10 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
   const [customerPromptMessage, setCustomerPromptMessage] = useState("");
   const [customerPopupError, setCustomerPopupError] = useState("");
   const [addressFetchMessage, setAddressFetchMessage] = useState("");
+  const [customerLookupError, setCustomerLookupError] = useState("");
+  const [isCheckingCustomer, setIsCheckingCustomer] = useState(false);
+  const customerLookupRequestId = React.useRef(0);
+  const customerLookupAbortController = React.useRef(null);
 
   const [isOrderLoading, setIsOrderLoading] = useState(false);
 
@@ -314,6 +318,11 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     }
     previousOrderLinkInputs.current = orderLinkInputsFingerprint;
   }, [orderLinkInputsFingerprint, orderLinkUrl]);
+
+  useEffect(() => () => {
+    customerLookupRequestId.current += 1;
+    customerLookupAbortController.current?.abort();
+  }, []);
 
   const [copyNamePhoneChecked, setCopyNamePhoneChecked] = useState(false);
 
@@ -467,6 +476,11 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     setIsAddingCustomer(false);
     setCustomerPromptMessage("");
     setCustomerPopupError("");
+    setCustomerLookupError("");
+    setIsCheckingCustomer(false);
+    customerLookupRequestId.current += 1;
+    customerLookupAbortController.current?.abort();
+    customerLookupAbortController.current = null;
     setAddressFetchMessage("");
     setSearchQuery("");
     setFilteredProducts(products); // Reset to the full product list
@@ -543,23 +557,51 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
   // ----- PHONE CHECK & ADDRESSES -----
   const handleCheckPhone = async () => {
     if (repunchSource) return;
+    const standardizedPhone = standardizePhoneNumber(phoneNumber);
+    const requestId = customerLookupRequestId.current + 1;
+    customerLookupRequestId.current = requestId;
+    customerLookupAbortController.current?.abort();
+    const controller = new AbortController();
+    customerLookupAbortController.current = controller;
+
     try {
+      setIsCheckingCustomer(true);
+      setCustomerLookupError("");
       setCustomerPromptMessage("");
       setCustomerPopupError("");
       setAddressFetchMessage("");
+
+      const [ordersResult, customerResult] = await Promise.allSettled([
+        axios.get(
+          `${API_ORIGIN}/api/shopify/customer-orders?phone=${standardizedPhone}`,
+          { signal: controller.signal }
+        ),
+        axios.get(
+          `${checkoutApiOrigin}/api/shopify/customer?phone=${standardizedPhone}`,
+          { signal: controller.signal }
+        ),
+      ]);
+
+      if (
+        controller.signal.aborted ||
+        requestId !== customerLookupRequestId.current
+      ) {
+        return;
+      }
+
+      if (customerResult.status === "rejected") {
+        throw customerResult.reason;
+      }
+
+      // Commit the new phone/customer state only after the required Shopify
+      // customer lookup succeeds. A failed request therefore leaves the last
+      // verified checkout state intact.
+      dispatch(setPhoneNumber(standardizedPhone));
       setShowCreateCustomerPopup(false);
       setCustomerCountryCodeFix(null);
 
-      // Standardize the phone number before use
-      const standardizedPhone = standardizePhoneNumber(phoneNumber);
-      // (Optional) Update state with standardized value
-      dispatch(setPhoneNumber(standardizedPhone));
-
-      // Fetch previous orders (addresses)
-      try {
-        const ordersRes = await axios.get(
-          `${API_ORIGIN}/api/shopify/customer-orders?phone=${standardizedPhone}`
-        );
+      if (ordersResult.status === "fulfilled") {
+        const ordersRes = ordersResult.value;
         const fetchedAddresses = ordersRes.data.addresses || [];
         if (["COD", "Prepaid", "Partial Paid"].includes(ordersRes.data.lastPaymentMethod)) {
           setLastPaymentMethod(ordersRes.data.lastPaymentMethod);
@@ -576,7 +618,8 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
           dispatch(setAddressCategory("existing"));
           dispatch(setSelectedAddressIndex(0));
         }
-      } catch (addressErr) {
+      } else {
+        const addressErr = ordersResult.reason;
         console.error("Error fetching customer addresses:", addressErr);
         dispatch(setAddresses([]));
         dispatch(setAddressCategory("new"));
@@ -588,10 +631,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
         );
       }
 
-      // Check for existing customer by phone
-      const customerRes = await axios.get(
-        `${checkoutApiOrigin}/api/shopify/customer?phone=${standardizedPhone}`
-      );
+      const customerRes = customerResult.value;
       const customerData = customerRes.data;
       if (customerData?.countryCodeFix) {
         setCustomerCountryCodeFix(customerData.countryCodeFix);
@@ -615,9 +655,29 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
         setShowCreateCustomerPopup(true);
       }
     } catch (err) {
+      if (
+        controller.signal.aborted ||
+        requestId !== customerLookupRequestId.current ||
+        axios.isCancel(err) ||
+        err?.code === "ERR_CANCELED"
+      ) {
+        return;
+      }
       console.error("Error checking phone:", err);
-      setCustomerPromptMessage("");
-      setCustomerPopupError("");
+      const serverMessage =
+        err?.response?.data?.message || err?.response?.data?.error;
+      setCustomerLookupError(
+        serverMessage
+          ? `Shopify customer lookup failed: ${serverMessage}`
+          : "Shopify customer lookup failed. Please retry."
+      );
+    } finally {
+      if (requestId === customerLookupRequestId.current) {
+        setIsCheckingCustomer(false);
+        if (customerLookupAbortController.current === controller) {
+          customerLookupAbortController.current = null;
+        }
+      }
     }
   };
 
@@ -1766,12 +1826,38 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                 <Button
                   variant="contained"
                   onClick={handleCheckPhone}
-                  disabled={Boolean(repunchSource)}
+                  disabled={Boolean(repunchSource) || isCheckingCustomer}
                   sx={buttonStyle}
                 >
-                  Check
+                  {isCheckingCustomer ? (
+                    <>
+                      <CircularProgress size={16} color="inherit" sx={{ mr: 1 }} />
+                      Checking...
+                    </>
+                  ) : (
+                    "Check"
+                  )}
                 </Button>
               </Box>
+
+              {customerLookupError && (
+                <Alert
+                  severity="error"
+                  sx={{ mb: 2 }}
+                  action={
+                    <Button
+                      color="inherit"
+                      size="small"
+                      onClick={handleCheckPhone}
+                      disabled={isCheckingCustomer}
+                    >
+                      Retry
+                    </Button>
+                  }
+                >
+                  {customerLookupError}
+                </Alert>
+              )}
 
               {customerPromptMessage && (
                 <Box sx={{ mb: 2 }}>

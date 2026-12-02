@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import {
   Alert,
@@ -6,6 +6,7 @@ import {
   Box,
   Button,
   Chip,
+  Divider,
   FormControl,
   InputLabel,
   MenuItem,
@@ -22,11 +23,13 @@ import {
   TableRow,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from "@mui/material";
 import LocalShippingOutlinedIcon from "@mui/icons-material/LocalShippingOutlined";
 import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
 import Inventory2OutlinedIcon from "@mui/icons-material/Inventory2Outlined";
-import VerifiedOutlinedIcon from "@mui/icons-material/VerifiedOutlined";
+import { readAgentReturnsUser, returnsProvenance } from "../utils/agentReturnsState";
+import ErrorOutlineOutlinedIcon from "@mui/icons-material/ErrorOutlineOutlined";
 
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
 const api = axios.create({ baseURL: API_BASE, withCredentials: true });
@@ -79,15 +82,36 @@ const filterLabels = {
   non_delivered: "RTO in progress",
 };
 
+const emptyStateLabels = {
+  all: "No RTO orders found",
+  delivered: "No RTO Delivered orders found",
+  non_delivered: "No RTO orders in progress",
+};
+
 const LoadingRows = () =>
   Array.from({ length: 6 }).map((_, index) => (
     <TableRow key={index}>
-      {Array.from({ length: 10 }).map((__, cellIndex) => (
+      {Array.from({ length: 5 }).map((__, cellIndex) => (
         <TableCell key={cellIndex}>
-          <Skeleton width={cellIndex === 5 ? 150 : 75} />
+          <Skeleton width={cellIndex === 3 ? 150 : 90} />
         </TableCell>
       ))}
     </TableRow>
+  ));
+
+const LoadingCards = () =>
+  Array.from({ length: 4 }).map((_, index) => (
+    <Paper key={index} variant="outlined" sx={{ p: 2, borderRadius: 2.5 }}>
+      <Stack spacing={1.25}>
+        <Stack direction="row" justifyContent="space-between">
+          <Skeleton width={90} />
+          <Skeleton width={110} />
+        </Stack>
+        <Skeleton width="55%" />
+        <Skeleton width="85%" />
+        <Skeleton width="65%" />
+      </Stack>
+    </Paper>
   ));
 
 const ReturnDeliveredOrders = () => {
@@ -99,41 +123,80 @@ const ReturnDeliveredOrders = () => {
   const [error, setError] = useState("");
   const [checkedAt, setCheckedAt] = useState("");
   const [statusGroup, setStatusGroup] = useState("all");
+  const [source, setSource] = useState(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const requestSequence = useRef(0);
+  const activeRequest = useRef(null);
+  const compactLayout = useMediaQuery("(max-width:1099px)");
 
-  const user = JSON.parse(sessionStorage.getItem("user") || "null");
+  const user = readAgentReturnsUser();
   const agentName = user?.fullName || "";
+  const provenance = returnsProvenance(source);
 
   const fetchData = async (
     selectedPage = page,
     limit = rowsPerPage,
-    group = statusGroup
+    group = statusGroup,
+    refresh = false
   ) => {
-    if (!agentName) return;
+    if (!agentName || sessionExpired) return;
+    const requestId = requestSequence.current + 1;
+    requestSequence.current = requestId;
+    activeRequest.current?.abort();
+    const controller = new AbortController();
+    activeRequest.current = controller;
     setLoading(true);
     setError("");
     try {
       const response = await api.get("/api/rto-delivered", {
-        headers: { "x-agent-name": agentName },
+        signal: controller.signal,
         params: {
           page: selectedPage + 1,
           limit,
           statusGroup: group,
-          agentName,
+          ...(refresh ? { refresh: 1 } : {}),
         },
       });
-      setRows(response.data.data || []);
-      setTotal(response.data.total || 0);
-      setCheckedAt(response.data.checkedAt || new Date().toISOString());
+      if (requestId !== requestSequence.current) return;
+
+      const nextTotal = Math.max(0, Number(response.data.total) || 0);
+      const lastPage = Math.max(0, Math.ceil(nextTotal / limit) - 1);
+      if (selectedPage > lastPage) {
+        setPage(lastPage);
+        await fetchData(lastPage, limit, group, refresh);
+        return;
+      }
+
+      setRows(Array.isArray(response.data.data) ? response.data.data : []);
+      setTotal(nextTotal);
+      setSource({ source: response.data.source, sourceCounts: response.data.sourceCounts, data: response.data.data || [] });
+      setCheckedAt(response.data.checkedAt || "");
     } catch (requestError) {
+      if (
+        controller.signal.aborted ||
+        requestId !== requestSequence.current ||
+        axios.isCancel(requestError)
+      ) {
+        return;
+      }
       console.error("Failed to load RTO orders", requestError);
+      if (requestError?.response?.status === 401) {
+        try { sessionStorage.removeItem('user'); } catch { /* Storage unavailable. */ }
+        setSessionExpired(true);
+      }
+      setSource(null);
       setRows([]);
       setTotal(0);
+      setCheckedAt("");
       setError(
         requestError?.response?.data?.error ||
           "Could not load live shipment data from ShipTrack."
       );
     } finally {
-      setLoading(false);
+      if (requestId === requestSequence.current) {
+        setLoading(false);
+        activeRequest.current = null;
+      }
     }
   };
 
@@ -141,6 +204,14 @@ const ReturnDeliveredOrders = () => {
     fetchData(0, rowsPerPage, statusGroup);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentName, statusGroup]);
+
+  useEffect(
+    () => () => {
+      requestSequence.current += 1;
+      activeRequest.current?.abort();
+    },
+    []
+  );
 
   const handleChangePage = (_event, newPage) => {
     setPage(newPage);
@@ -154,10 +225,12 @@ const ReturnDeliveredOrders = () => {
     fetchData(0, newSize, statusGroup);
   };
 
-  if (!agentName) {
+  if (!agentName || sessionExpired) {
     return (
       <Box sx={{ p: 3 }}>
-        <Alert severity="warning">No logged-in user was found.</Alert>
+        <Alert severity="warning" action={<Button href="/login" color="inherit">Sign in</Button>}>
+          Your session is unavailable or expired. Please sign in again.
+        </Alert>
       </Box>
     );
   }
@@ -212,17 +285,36 @@ const ReturnDeliveredOrders = () => {
                 >
                   My RTO Orders
                 </Typography>
-                <Chip
-                  size="small"
-                  icon={<VerifiedOutlinedIcon />}
-                  label="Live ShipTrack data"
-                  sx={{
-                    color: "#087A55",
-                    bgcolor: "#E7F7F0",
-                    fontWeight: 650,
-                    "& .MuiChip-icon": { color: "#087A55" },
-                  }}
-                />
+                {loading ? (
+                  <Chip
+                    size="small"
+                    label="Checking shipment data"
+                    sx={{
+                      color: "#475569",
+                      bgcolor: "#F1F5F9",
+                      fontWeight: 650,
+                    }}
+                  />
+                ) : error ? (
+                  <Chip
+                    size="small"
+                    icon={<ErrorOutlineOutlinedIcon />}
+                    label="Shipment data unavailable"
+                    sx={{
+                      color: "#B42318",
+                      bgcolor: "#FEF3F2",
+                      fontWeight: 650,
+                      "& .MuiChip-icon": { color: "#B42318" },
+                    }}
+                  />
+                ) : (
+                  <Chip
+                    size="small"
+                    label={provenance.label}
+                    color={provenance.color}
+                    variant="outlined"
+                  />
+                )}
               </Stack>
               <Typography variant="body2" color="text.secondary" sx={{ mt: 0.35 }}>
                 {agentName} · Track returned shipments and courier updates
@@ -233,7 +325,7 @@ const ReturnDeliveredOrders = () => {
                   color="text.secondary"
                   sx={{ display: "block", mt: 0.25 }}
                 >
-                  Last checked {new Date(checkedAt).toLocaleTimeString("en-IN", {
+                  Data retrieved {new Date(checkedAt).toLocaleTimeString("en-IN", {
                     hour: "2-digit",
                     minute: "2-digit",
                   })}
@@ -311,7 +403,7 @@ const ReturnDeliveredOrders = () => {
                   variant="outlined"
                   startIcon={<RefreshRoundedIcon />}
                   disabled={loading}
-                  onClick={() => fetchData(page, rowsPerPage, statusGroup)}
+                  onClick={() => fetchData(page, rowsPerPage, statusGroup, true)}
                   sx={{
                     height: 40,
                     px: 2,
@@ -339,7 +431,7 @@ const ReturnDeliveredOrders = () => {
             <Button
               color="inherit"
               size="small"
-              onClick={() => fetchData(page, rowsPerPage, statusGroup)}
+              onClick={() => fetchData(page, rowsPerPage, statusGroup, true)}
             >
               Retry
             </Button>
@@ -357,21 +449,162 @@ const ReturnDeliveredOrders = () => {
           overflow: "hidden",
         }}
       >
+        {compactLayout ? (
+          <Box
+            sx={{
+              p: { xs: 1.25, sm: 2 },
+              minHeight: 320,
+              maxHeight: "calc(100vh - 340px)",
+              overflowY: "auto",
+            }}
+          >
+            <Stack spacing={1.25}>
+              {loading ? (
+                <LoadingCards />
+              ) : rows.length ? (
+                rows.map((row, index) => (
+                  <Paper
+                    key={`${row.order_id}-${index}`}
+                    variant="outlined"
+                    sx={{
+                      p: { xs: 1.5, sm: 2 },
+                      borderRadius: 2.5,
+                      borderColor: "#E2E8F0",
+                      bgcolor: "#FFFFFF",
+                    }}
+                  >
+                    <Stack spacing={1.35}>
+                      <Stack
+                        direction="row"
+                        alignItems="flex-start"
+                        justifyContent="space-between"
+                        spacing={1}
+                      >
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography
+                            variant="subtitle2"
+                            sx={{ fontWeight: 800, color: "#2457D6" }}
+                          >
+                            {row.orderId || `#${row.order_id}`}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            {formatDate(row.order_date)}
+                          </Typography>
+                        </Box>
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label={row.shipment_status || "Unknown"}
+                          sx={{
+                            ...shipmentStatusStyle(row.shipment_status),
+                            fontWeight: 700,
+                            borderRadius: 1.5,
+                            maxWidth: "58%",
+                          }}
+                        />
+                      </Stack>
+
+                      <Stack direction="row" alignItems="center" spacing={1}>
+                        {row.shipmentStatusSource === "historical_lms" && (
+                          <Typography variant="caption" color="warning.main">Historical LMS data · current tracking unavailable</Typography>
+                        )}
+                        <Avatar
+                          sx={{
+                            width: 32,
+                            height: 32,
+                            fontSize: "0.72rem",
+                            fontWeight: 750,
+                            bgcolor: "#EAF0FA",
+                            color: "#3A5276",
+                          }}
+                        >
+                          {initials(row.customerName)}
+                        </Avatar>
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography variant="body2" sx={{ fontWeight: 700 }} noWrap>
+                            {row.customerName || "—"}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            {row.phone || "—"}
+                          </Typography>
+                        </Box>
+                      </Stack>
+
+                      <Box>
+                        <Typography variant="caption" color="text.secondary">
+                          Product
+                        </Typography>
+                        <Typography
+                          variant="body2"
+                          sx={{ overflowWrap: "anywhere", color: "#334155" }}
+                        >
+                          {row.productOrdered || "—"}
+                        </Typography>
+                      </Box>
+
+                      <Divider />
+                      <Stack
+                        direction={{ xs: "column", sm: "row" }}
+                        justifyContent="space-between"
+                        spacing={1.25}
+                      >
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography variant="caption" color="text.secondary">
+                            Tracking
+                          </Typography>
+                          <Typography
+                            variant="body2"
+                            sx={{ fontFamily: "monospace", overflowWrap: "anywhere" }}
+                          >
+                            {row.tracking_number || "—"}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            {row.carrier_title || "Carrier unavailable"}
+                          </Typography>
+                        </Box>
+                        <Box sx={{ textAlign: { xs: "left", sm: "right" } }}>
+                          <Typography variant="caption" color="text.secondary">
+                            {row.paymentStatus || "Payment unavailable"}
+                          </Typography>
+                          <Typography variant="body2" sx={{ fontWeight: 800 }}>
+                            {row.totalPrice != null ? currency.format(row.totalPrice) : "—"}
+                          </Typography>
+                        </Box>
+                      </Stack>
+                    </Stack>
+                  </Paper>
+                ))
+              ) : !error ? (
+                <Stack
+                  alignItems="center"
+                  justifyContent="center"
+                  spacing={1}
+                  sx={{ minHeight: 260, px: 2, textAlign: "center", color: "#64748B" }}
+                >
+                  <Avatar sx={{ width: 54, height: 54, bgcolor: "#F1F5F9", color: "#64748B" }}>
+                    <LocalShippingOutlinedIcon />
+                  </Avatar>
+                  <Typography variant="subtitle1" sx={{ fontWeight: 700, color: "#334155" }}>
+                    {emptyStateLabels[statusGroup]}
+                  </Typography>
+                  <Typography variant="body2">
+                    ShipTrack does not currently have matching shipments for this agent.
+                  </Typography>
+                </Stack>
+              ) : null}
+            </Stack>
+          </Box>
+        ) : (
         <TableContainer sx={{ maxHeight: "calc(100vh - 340px)", minHeight: 320 }}>
-          <Table stickyHeader sx={{ minWidth: 1180 }}>
+          <Table stickyHeader sx={{ minWidth: 760, tableLayout: "fixed" }}>
             <TableHead>
               <TableRow>
                 {[
-                  "Order ID",
-                  "Shipment status",
-                  "Order date",
+                  "Order",
+                  "Shipment",
                   "Customer",
-                  "Phone",
                   "Product",
                   "Payment",
-                  "Total",
-                  "Tracking number",
-                  "Carrier",
                 ].map((heading) => (
                   <TableCell
                     key={heading}
@@ -409,8 +642,14 @@ const ReturnDeliveredOrders = () => {
                       <Typography variant="body2" sx={{ fontWeight: 750, color: "#2457D6" }}>
                         {row.orderId || `#${row.order_id}`}
                       </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {formatDate(row.order_date)}
+                      </Typography>
                     </TableCell>
-                    <TableCell>
+                    <TableCell sx={{ width: 190 }}>
+                      {row.shipmentStatusSource === "historical_lms" && (
+                        <Typography variant="caption" color="warning.main" sx={{ display: "block" }}>Historical LMS data · current tracking unavailable</Typography>
+                      )}
                       <Chip
                         size="small"
                         variant="outlined"
@@ -421,9 +660,21 @@ const ReturnDeliveredOrders = () => {
                           borderRadius: 1.5,
                         }}
                       />
-                    </TableCell>
-                    <TableCell sx={{ whiteSpace: "nowrap" }}>
-                      {formatDate(row.order_date)}
+                      <Typography
+                        variant="caption"
+                        sx={{
+                          display: "block",
+                          mt: 0.75,
+                          color: "#475569",
+                          fontFamily: "monospace",
+                          overflowWrap: "anywhere",
+                        }}
+                      >
+                        {row.tracking_number || "—"}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {row.carrier_title || "Carrier unavailable"}
+                      </Typography>
                     </TableCell>
                     <TableCell>
                       <Stack direction="row" alignItems="center" spacing={1}>
@@ -439,15 +690,27 @@ const ReturnDeliveredOrders = () => {
                         >
                           {initials(row.customerName)}
                         </Avatar>
-                        <Typography variant="body2" sx={{ fontWeight: 600, minWidth: 110 }}>
-                          {row.customerName || "—"}
-                        </Typography>
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
+                            {row.customerName || "—"}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            {row.phone || "—"}
+                          </Typography>
+                        </Box>
                       </Stack>
                     </TableCell>
-                    <TableCell sx={{ whiteSpace: "nowrap" }}>{row.phone || "—"}</TableCell>
-                    <TableCell sx={{ maxWidth: 230 }}>
+                    <TableCell sx={{ width: "30%" }}>
                       <Tooltip title={row.productOrdered || ""} placement="top-start">
-                        <Typography variant="body2" noWrap>
+                        <Typography
+                          variant="body2"
+                          sx={{
+                            display: "-webkit-box",
+                            WebkitLineClamp: 2,
+                            WebkitBoxOrient: "vertical",
+                            overflow: "hidden",
+                          }}
+                        >
                           {row.productOrdered || "—"}
                         </Typography>
                       </Tooltip>
@@ -456,34 +719,15 @@ const ReturnDeliveredOrders = () => {
                       <Typography variant="body2" sx={{ fontWeight: 600 }}>
                         {row.paymentStatus || "—"}
                       </Typography>
-                    </TableCell>
-                    <TableCell sx={{ whiteSpace: "nowrap", fontWeight: 700 }}>
-                      {row.totalPrice != null ? currency.format(row.totalPrice) : "—"}
-                    </TableCell>
-                    <TableCell>
-                      <Typography
-                        variant="body2"
-                        sx={{ fontFamily: "monospace", color: "#475569", whiteSpace: "nowrap" }}
-                      >
-                        {row.tracking_number || "—"}
+                      <Typography variant="body2" sx={{ fontWeight: 750, mt: 0.25 }}>
+                        {row.totalPrice != null ? currency.format(row.totalPrice) : "—"}
                       </Typography>
-                    </TableCell>
-                    <TableCell>
-                      {row.carrier_title ? (
-                        <Chip
-                          size="small"
-                          label={row.carrier_title}
-                          sx={{ bgcolor: "#F1F5F9", color: "#334155", fontWeight: 650 }}
-                        />
-                      ) : (
-                        "—"
-                      )}
                     </TableCell>
                   </TableRow>
                 ))
               ) : !error ? (
                 <TableRow>
-                  <TableCell colSpan={10} sx={{ border: 0 }}>
+                  <TableCell colSpan={5} sx={{ border: 0 }}>
                     <Stack
                       alignItems="center"
                       justifyContent="center"
@@ -494,7 +738,7 @@ const ReturnDeliveredOrders = () => {
                         <LocalShippingOutlinedIcon />
                       </Avatar>
                       <Typography variant="subtitle1" sx={{ fontWeight: 700, color: "#334155" }}>
-                        No {filterLabels[statusGroup].toLowerCase()} found
+                        {emptyStateLabels[statusGroup]}
                       </Typography>
                       <Typography variant="body2">
                         ShipTrack does not currently have matching shipments for this agent.
@@ -506,6 +750,7 @@ const ReturnDeliveredOrders = () => {
             </TableBody>
           </Table>
         </TableContainer>
+        )}
 
         {!error && (
           <TablePagination
