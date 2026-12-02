@@ -1,6 +1,7 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import CallBriefCard from "./CallBriefCard";
+import ShipmentHistory from './ShipmentHistory';
 
 const brief = {
   patient: { name: "Example patient" },
@@ -25,12 +26,13 @@ function renderCard(value) {
 }
 
 test("renders goal and sourced facts while keeping the script and outcomes", () => {
-  const card = renderCard(brief);
+  const card = renderCard({...brief,glance:[...brief.glance,{text:'Asked about follow-up',source:'Call',date:'2026-11-17'}]});
   expect(card.querySelectorAll(".cb-lines dd")).toHaveLength(1);
   expect(card.querySelector(".cb-lines dd").textContent).toBe(brief.lines.nextStep.text);
   expect(card.querySelector(".cb-goal").textContent).toContain(brief.goal);
-  expect(card.querySelector(".cb-fact").textContent).toContain("Payment pending");
-  expect(card.querySelector(".cb-fact small").textContent).toContain("Order · 17 Nov");
+  expect(card.querySelector(".cb-fact").textContent).toContain("Asked about follow-up");
+  expect(card.querySelector(".cb-fact small").textContent).toContain("Call · 17 Nov");
+  expect(card.textContent).not.toContain('Payment pending');
   expect(card.querySelector(".cb-say p").textContent).toBe(brief.opener);
   expect(card.querySelector(".cb-outcome").textContent).toContain(brief.afterCall[0].label);
 });
@@ -53,20 +55,28 @@ test("shows a refresh hint for older cards without goal or facts", () => {
   expect(renderCard(null).innerHTML).toBe("");
 });
 
-test("shows shipment freshness and failed delivery events", () => {
-  const card = renderCard({ ...brief, shipments: [{ orderId: "MA1", status: "RTO Delivered", stale: true,
+test("keeps shipments and order facts out of the top card but available in source history", () => {
+  const shipments=[{ orderId: "MA1", status: "RTO Delivered", stale: true,
     sourceUpdatedAt: "2026-11-18T10:00:00Z", fetchedAt: "2026-11-20T10:00:00Z",
-    events: [{ status: "Failed delivery attempt", eventAt: "2026-11-18T10:00:00Z" }] }] });
-  expect(card.textContent).toContain("MA1 · RTO Delivered");
-  expect(card.textContent).toContain("Tracking may be stale");
-  expect(card.textContent).toContain("Failed delivery attempt");
+    events: [{ status: "Failed delivery attempt", eventAt: "2026-11-18T10:00:00Z" }] }];
+  const card=renderCard({...brief,shipments});
+  expect(card.querySelector('.cb-shipments')).toBeNull();
+  expect(card.textContent).not.toContain('MA1');
+  const history=document.createElement('div');
+  history.innerHTML=renderToStaticMarkup(<ShipmentHistory shipments={shipments} orderFacts={brief.glance}/>);
+  expect(history.textContent).toContain("MA1 · RTO Delivered");
+  expect(history.textContent).toContain("Tracking may be stale");
+  expect(history.textContent).toContain("Failed delivery attempt");
+  expect(history.textContent).toContain('Payment pending');
+  expect(history.textContent).toContain('Order · 17 Nov');
 });
 
 test("shows only the latest shipment summary above collapsed details", () => {
-  const card = renderCard({ ...brief, shipments: [
+  const card = document.createElement('div');
+  card.innerHTML=renderToStaticMarkup(<ShipmentHistory shipments={[
     { orderId: "MA1", status: "In Transit", latestEventAt: "2026-11-18T10:00:00Z" },
     { orderId: "MA2", status: "Delivered", latestEventAt: "2026-11-20T10:00:00Z" },
-  ] });
+  ]}/>);
   expect(card.querySelector(".cb-shipments > p").textContent).toBe("MA2 · Delivered");
   expect(card.querySelector(".cb-shipments > details").open).toBe(false);
   expect(card.querySelectorAll(".cb-shipments > p")).toHaveLength(1);
