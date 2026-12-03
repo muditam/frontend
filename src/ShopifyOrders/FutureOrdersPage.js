@@ -62,11 +62,17 @@ function formatDateTime(value) {
 }
 
 function formatCurrency(value) {
+  const numericValue = Number(value || 0);
+  const amount = Number.isFinite(numericValue)
+    ? Math.round(numericValue * 100) / 100
+    : 0;
+
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(Number(value || 0));
+    minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(amount);
 }
 
 function productSummary(items = []) {
@@ -119,6 +125,7 @@ export default function FutureOrdersPage() {
   const [confirmOrder, setConfirmOrder] = useState(null);
   const [deleteOrder, setDeleteOrder] = useState(null);
   const [markAsPaid, setMarkAsPaid] = useState(false);
+  const [paidTransactionId, setPaidTransactionId] = useState("");
   const [placingId, setPlacingId] = useState("");
   const [deletingId, setDeletingId] = useState("");
 
@@ -166,9 +173,11 @@ export default function FutureOrdersPage() {
     try {
       await api.post(`/api/future-orders/${confirmOrder._id}/place`, {
         markAsPaid: markAsPaid && canMarkAsPaid(confirmOrder),
+        transactionId: markAsPaid ? paidTransactionId.trim() : "",
       });
       setConfirmOrder(null);
       setMarkAsPaid(false);
+      setPaidTransactionId("");
       await fetchRows();
     } catch (err) {
       console.error("Failed to place future order", err);
@@ -355,7 +364,14 @@ export default function FutureOrdersPage() {
                           size="small"
                           variant="contained"
                           disabled={row.status !== "pending" || placingId === row._id}
-                          onClick={() => setConfirmOrder(row)}
+                          onClick={() => {
+                            setConfirmOrder(row);
+                            setMarkAsPaid(false);
+                            // A saved transaction belongs to the earlier
+                            // partial advance. Settlement must always start
+                            // with a new reference.
+                            setPaidTransactionId("");
+                          }}
                           sx={{ whiteSpace: "nowrap", textTransform: "none" }}
                         >
                           {placingId === row._id ? "Placing..." : "Place Order"}
@@ -407,6 +423,7 @@ export default function FutureOrdersPage() {
           if (placingId) return;
           setConfirmOrder(null);
           setMarkAsPaid(false);
+          setPaidTransactionId("");
         }}
         maxWidth="xs"
         fullWidth
@@ -422,24 +439,45 @@ export default function FutureOrdersPage() {
             </Typography>
           ) : null}
           {confirmOrder && canMarkAsPaid(confirmOrder) ? (
-            <FormControlLabel
-              sx={{ mt: 1.5, alignItems: "flex-start" }}
-              control={
-                <Checkbox
-                  checked={markAsPaid}
-                  disabled={Boolean(placingId)}
-                  onChange={(event) => setMarkAsPaid(event.target.checked)}
-                />
-              }
-              label={
-                <Box>
-                  <Typography variant="body2">Mark as paid</Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Shopify financial status will be paid for this placed order.
-                  </Typography>
-                </Box>
-              }
-            />
+            <Box sx={{ mt: 1.5 }}>
+              <FormControlLabel
+                sx={{ alignItems: "flex-start" }}
+                control={
+                  <Checkbox
+                    checked={markAsPaid}
+                    disabled={Boolean(placingId)}
+                    onChange={(event) => setMarkAsPaid(event.target.checked)}
+                  />
+                }
+                label={
+                  <Box>
+                    <Typography variant="body2">Mark as paid</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      Shopify financial status will be paid for this placed order.
+                    </Typography>
+                  </Box>
+                }
+              />
+              {markAsPaid ? (
+                <Stack spacing={1} sx={{ mt: 1 }}>
+                  {String(confirmOrder?.paymentMode || "").toLowerCase() === "partial paid" && Number(confirmOrder?.partialPaidAmount || 0) > 0 ? (
+                    <Alert severity="info" variant="outlined">
+                      Advance received: {formatCurrency(confirmOrder.partialPaidAmount)}
+                      {confirmOrder.transactionId ? ` · ${confirmOrder.transactionId}` : ""}. Enter only the new settlement reference below.
+                    </Alert>
+                  ) : null}
+                  <TextField
+                    fullWidth
+                    size="small"
+                    label="Settlement transaction ID (optional)"
+                    value={paidTransactionId}
+                    disabled={Boolean(placingId)}
+                    onChange={(event) => setPaidTransactionId(event.target.value)}
+                    helperText="If blank, a new manual settlement reference will be generated."
+                  />
+                </Stack>
+              ) : null}
+            </Box>
           ) : null}
         </DialogContent>
         <DialogActions>
@@ -448,6 +486,7 @@ export default function FutureOrdersPage() {
             onClick={() => {
               setConfirmOrder(null);
               setMarkAsPaid(false);
+              setPaidTransactionId("");
             }}
           >
             No
