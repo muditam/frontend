@@ -103,6 +103,7 @@ import OrganisationTree from "./pages/OrganisationTree";
 import RedcliffeBookingPage from "./pages/RedcliffeBookingPage";
 import RedcliffeDashboardPage from "./pages/RedcliffeDashboardPage";
 import RedcliffePriceDashboard from "./pages/RedcliffePriceDashboard";
+import RedcliffeTeamBookingsPage from "./pages/RedcliffeTeamBookingsPage";
 import DietOnboarding from "./pages/diet/DietOnboarding";
 import SmartDietPlanView from "./pages/diet/SmartDietPlanView";
 import DietDashboard from "./pages/diet/DietDashboard";
@@ -286,6 +287,16 @@ function AppLayout() {
               <PrivateRoute>
                 <PermissionRoute permissionKey="redcliffeDashboard">
                   <RedcliffeDashboardPage />
+                </PermissionRoute>
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/redcliffe-team-bookings"
+            element={
+              <PrivateRoute>
+                <PermissionRoute permissionKey="redcliffeTeamBookings">
+                  <RedcliffeTeamBookingsPage />
                 </PermissionRoute>
               </PrivateRoute>
             }

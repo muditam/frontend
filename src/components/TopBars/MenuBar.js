@@ -645,6 +645,7 @@ const MenuBar = ({ toggleDrawer }) => {
             <DropdownGroup id="redcliffe" icon={<StorefrontIcon />} label="Redcliffe">
               {can("redcliffeBooking") && <SubItem to="/redcliffe-booking" label="Booking" />}
               {can("redcliffeDashboard") && <SubItem to="/redcliffe-dashboard" label="Dashboard" />}
+              {can("redcliffeTeamBookings") && <SubItem to="/redcliffe-team-bookings" label="Team Bookings" />}
               {can("redcliffePriceDashboard") && <SubItem to="/redcliffe-prices" label="Price Dashboard" />}
             </DropdownGroup>
           )}
