@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogContent, DialogTitle, Divider, MenuItem, Paper, Stack, Table, TableBody,
@@ -15,6 +15,10 @@ function label(value) {
 }
 function orderNumber(ticket) {
   return String(ticket?.order?.orderName || ticket?.references?.orderSourceId || "—").replace(/^#/, "");
+}
+function customerName(ticket) {
+  const value = String(ticket?.order?.customerName || "").trim();
+  return value || "—";
 }
 const postRequiredOptions = [["refund_required", "Refund required"], ["replacement_required", "Replacement required"], ["return_pickup_required", "Return pickup / RTO required"], ["expert_review_required", "Expert / doctor review required"], ["manual_dispatch_required", "Manual dispatch required"], ["customer_explanation_only", "Customer explanation only"], ["no_valid_action", "No valid action / unfair demand"], ["investigation_required", "Investigation required"], ["wrong_item_received", "Wrong item received"], ["damaged_item_received", "Damaged item received"], ["incomplete_item_received", "Incomplete item received"]];
 const postDoneOptions = {
@@ -160,33 +164,54 @@ export default function SupportTicketsPage() {
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
+  const [detailsError, setDetailsError] = useState("");
   const [error, setError] = useState("");
+  const listRequestId = useRef(0);
+  const detailRequestId = useRef(0);
+
+  const closeTicket = () => {
+    detailRequestId.current += 1;
+    setDetailsLoading(false);
+    setDetailsError("");
+    setSelected(null);
+  };
 
   const openTicket = async (ticket) => {
-    setSelected(ticket); setDetailsLoading(true); setError("");
+    const requestId = ++detailRequestId.current;
+    setSelected(ticket); setDetailsLoading(true); setDetailsError("");
     try {
       const response = await axios.get(`${API}/ticketing-integration/tickets/${encodeURIComponent(ticket.id)}`, { withCredentials: true });
-      setSelected(response.data);
+      if (requestId === detailRequestId.current) setSelected(response.data);
     } catch (requestError) {
-      setError(requestError.response?.data?.error || "Could not load ticket details");
-    } finally { setDetailsLoading(false); }
+      if (requestId === detailRequestId.current) setDetailsError(requestError.response?.data?.error || "Could not load ticket details. Please retry.");
+    } finally {
+      if (requestId === detailRequestId.current) setDetailsLoading(false);
+    }
   };
 
   const load = useCallback(async () => {
+    const requestId = ++listRequestId.current;
     setLoading(true); setError("");
     try {
       const response = await axios.get(`${API}/ticketing-integration/tickets`, {
         withCredentials: true,
         params: { page: page + 1, limit: 25, status, type, search, dateFrom, dateTo },
       });
-      setItems(response.data?.items || []);
-      setPagination(response.data?.pagination || { page: 1, pageSize: 25, total: 0, totalPages: 1 });
+      if (requestId === listRequestId.current) {
+        setItems(response.data?.items || []);
+        setPagination(response.data?.pagination || { page: 1, pageSize: 25, total: 0, totalPages: 1 });
+      }
     } catch (requestError) {
-      setError(requestError.response?.data?.error || "Could not load support tickets");
-    } finally { setLoading(false); }
+      if (requestId === listRequestId.current) setError(requestError.response?.data?.error || "Could not load support tickets");
+    } finally {
+      if (requestId === listRequestId.current) setLoading(false);
+    }
   }, [dateFrom, dateTo, page, search, status, type]);
 
-  useEffect(() => { const timer = setTimeout(load, 250); return () => clearTimeout(timer); }, [load]);
+  useEffect(() => {
+    const timer = setTimeout(load, 250);
+    return () => { clearTimeout(timer); listRequestId.current += 1; };
+  }, [load]);
 
   return <Box>
     <Paper elevation={0} sx={{ mb: 2, p: 2, border: "1px solid #dbe2ea", borderRadius: 2.5 }}>
@@ -206,7 +231,7 @@ export default function SupportTicketsPage() {
           {loading ? <TableRow><TableCell colSpan={9} align="center" sx={{ py: 7 }}><CircularProgress size={24} /></TableCell></TableRow> : items.length ? items.map((ticket) => <TableRow key={ticket.id} hover onClick={() => openTicket(ticket)} sx={{ cursor: "pointer" }}>
             <TableCell><Button variant="text" sx={{ minWidth: 0, p: 0, fontSize: 13, fontWeight: 800, textTransform: "none" }}>{ticket.ticketNo}</Button></TableCell>
             <TableCell>{orderNumber(ticket)}</TableCell>
-            <TableCell>{ticket.order?.customerName || "—"}</TableCell>
+            <TableCell>{customerName(ticket)}</TableCell>
             <TableCell sx={{ maxWidth: 300 }}><Typography noWrap sx={{ fontSize: 13 }}>{ticket.reason?.summary || "—"}</Typography></TableCell>
             <TableCell>{label(ticket.type)}</TableCell>
             <TableCell><Chip size="small" label={label(ticket.priority)} /></TableCell>
@@ -218,14 +243,14 @@ export default function SupportTicketsPage() {
       </Table>
       <TablePagination component="div" count={pagination.total || 0} page={page} rowsPerPage={25} rowsPerPageOptions={[25]} onPageChange={(_, next) => setPage(next)} />
     </TableContainer>
-    <Dialog open={Boolean(selected)} onClose={() => !detailsLoading && setSelected(null)} fullWidth maxWidth="md">
-      <DialogTitle sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 2 }}><Box><Typography sx={{ fontSize: 12, color: "#64748b" }}>SUPPORT TICKET</Typography><Typography sx={{ fontSize: 20, fontWeight: 800 }}>{selected?.ticketNo || "Loading ticket…"}</Typography></Box><Button onClick={() => setSelected(null)} disabled={detailsLoading}>Close</Button></DialogTitle>
+    <Dialog open={Boolean(selected)} onClose={() => !detailsLoading && closeTicket()} fullWidth maxWidth="md">
+      <DialogTitle sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 2 }}><Box><Typography sx={{ fontSize: 12, color: "#64748b" }}>SUPPORT TICKET</Typography><Typography sx={{ fontSize: 20, fontWeight: 800 }}>{selected?.ticketNo || "Loading ticket…"}</Typography></Box><Button onClick={closeTicket}>Close</Button></DialogTitle>
       <DialogContent dividers>
-        {detailsLoading ? <Box sx={{ py: 7, display: "grid", placeItems: "center" }}><CircularProgress size={26} /></Box> : selected && <Stack spacing={2.5}>
+        {detailsLoading ? <Box sx={{ py: 7, display: "grid", placeItems: "center" }}><CircularProgress size={26} /></Box> : detailsError ? <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => selected && openTicket(selected)}>Retry</Button>}>{detailsError}</Alert> : selected && <Stack spacing={2.5}>
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1}><Chip label={label(selected.type)} /><Chip color={selected.status === "closed" ? "success" : "warning"} label={label(selected.status)} /><Chip label={`${label(selected.priority)} priority`} /></Stack>
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)", md: "repeat(4, 1fr)" }, gap: 2 }}>
             <Box><Typography variant="caption" color="text.secondary">Order</Typography><Typography fontWeight={700}>{orderNumber(selected)}</Typography></Box>
-            <Box><Typography variant="caption" color="text.secondary">Customer</Typography><Typography fontWeight={700}>{selected.order?.customerName || "—"}</Typography></Box>
+            <Box><Typography variant="caption" color="text.secondary">Customer</Typography><Typography fontWeight={700}>{customerName(selected)}</Typography></Box>
             <Box><Typography variant="caption" color="text.secondary">Assigned to</Typography><Typography fontWeight={700}>{selected.assignee?.name || "Waiting for assignment"}</Typography></Box>
             <Box><Typography variant="caption" color="text.secondary">Created</Typography><Typography fontWeight={700}>{selected.createdAt ? new Date(selected.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "—"}</Typography></Box>
           </Box>
