@@ -78,9 +78,13 @@ const LeadDetail = () => {
 
   const handleSave = async () => {
     try {
+      const payload = { ...formData };
+      // A general profile save must not re-confirm an unchanged old owner.
+      if (payload.healthExpertAssigned === lead?.healthExpertAssigned) delete payload.healthExpertAssigned;
+      delete payload.healthExpertAssignmentRecordedAt;
       const response = await axios.put(
         `https://muditamleads-14f32a10d7f7.herokuapp.com/api/leads/${id}`,
-        formData
+        payload
       );
       setLead(response.data.lead);
       setEditMode(false);
@@ -94,7 +98,7 @@ const LeadDetail = () => {
     try {
       const response = await axios.put(
         `https://muditamleads-14f32a10d7f7.herokuapp.com/api/leads/${id}`,
-        { ...formData, leadStatus: formData.leadStatus }
+        { leadStatus: formData.leadStatus }
       );
       setLead(response.data.lead);
       setIsEditingLeadStatus(false);
@@ -108,7 +112,7 @@ const LeadDetail = () => {
     try {
       const response = await axios.put(
         `https://muditamleads-14f32a10d7f7.herokuapp.com/api/leads/${id}`,
-        { ...formData, salesStatus: formData.salesStatus }
+        { salesStatus: formData.salesStatus }
       );
       setLead(response.data.lead);
       setIsEditingSalesStatus(false);
@@ -123,7 +127,7 @@ const LeadDetail = () => {
     try {
       const response = await axios.put(
         `https://muditamleads-14f32a10d7f7.herokuapp.com/api/leads/${id}`,
-        { ...formData, rtRemark: formData.rtRemark }
+        { rtRemark: formData.rtRemark }
       );
       setLead(response.data.lead);
       setIsEditingRTRemark(false);
