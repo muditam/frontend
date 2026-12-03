@@ -20,13 +20,13 @@ import {
   FormControl,
   IconButton,
   CircularProgress,
-  Chip,
 } from "@mui/material";
 import dayjs from "dayjs";
 import axios from "axios";
 import SearchIcon from "@mui/icons-material/Search";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import { clearCachedData, getCachedData } from "../utils/apiCache";
+import AbandonedPurchaseStatus from "./AbandonedPurchaseStatus";
 
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
 const ABANDONED_CACHE_TTL_MS = 60 * 1000;
@@ -38,19 +38,38 @@ const api = axios.create({
 });
 
 const DATE_FILTERS = ["All time", "Custom range", "Today", "Yesterday"];
+const IST_TIME_ZONE = "Asia/Kolkata";
+
+function dateKeyInIST(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: IST_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function shiftDateKey(dateKey, days) {
+  const date = new Date(`${dateKey}T00:00:00.000Z`);
+  if (!Number.isFinite(date.getTime())) return "";
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function getISTBoundary(dateKey, endOfDay = false) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ""))) return "";
+  const time = endOfDay ? "23:59:59.999" : "00:00:00.000";
+  const date = new Date(`${dateKey}T${time}+05:30`);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : "";
+}
 
 const getDateRange = (label) => {
   if (label === "All time" || label === "Custom range") return { start: "", end: "" };
-  const now = dayjs();
-  let start = null, end = null;
-  switch (label) {
-    case "Today":
-      start = now.startOf("day"); end = now.endOf("day"); break;
-    case "Yesterday":
-      start = now.subtract(1, "day").startOf("day"); end = now.subtract(1, "day").endOf("day"); break;
-    default: break;
-  }
-  return { start: start ? start.toISOString() : "", end: end ? end.toISOString() : "" };
+  const today = dateKeyInIST();
+  const dateKey = label === "Yesterday" ? shiftDateKey(today, -1) : today;
+  return { start: getISTBoundary(dateKey), end: getISTBoundary(dateKey, true) };
 };
 
 function formatMoney(value, currency = "INR") {
@@ -77,23 +96,6 @@ function formatWebhookTime(value) {
     .format(date)
     .replace(",", "")
     .replace(/\b(am|pm)\b/i, (match) => match.toLowerCase());
-}
-
-function purchaseStatusProps(row) {
-  switch (row?.purchaseStatus) {
-    case "purchased_multiple":
-      return { label: "Purchased multiple", color: "success" };
-    case "purchased_upsell":
-      return { label: "Purchased upsell", color: "success" };
-    case "purchased":
-      return { label: "Purchased", color: "success" };
-    case "cancelled":
-      return { label: "Cancelled", color: "error" };
-    case "not_purchased":
-      return { label: "Not purchased", color: "default" };
-    default:
-      return { label: "Unknown", color: "warning" };
-  }
 }
 
 // Read current user from SESSION (your login saves to sessionStorage)
@@ -159,8 +161,8 @@ export default function AbandonedCheckouts() {
 
   const customRange = useMemo(
     () => ({
-      start: customStart ? dayjs(customStart).startOf("day").toISOString() : "",
-      end: customEnd ? dayjs(customEnd).endOf("day").toISOString() : "",
+      start: getISTBoundary(customStart),
+      end: getISTBoundary(customEnd, true),
     }),
     [customStart, customEnd]
   );
@@ -505,12 +507,7 @@ export default function AbandonedCheckouts() {
                       </TableCell>
 
                       <TableCell>
-                        <Chip
-                          size="small"
-                          variant={r.purchaseStatus === "not_purchased" ? "outlined" : "filled"}
-                          title={r.purchaseOrderName ? `Order ${r.purchaseOrderName}` : undefined}
-                          {...purchaseStatusProps(r)}
-                        />
+                        <AbandonedPurchaseStatus row={r} />
                       </TableCell>
 
                       <TableCell>
