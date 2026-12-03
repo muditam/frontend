@@ -47,6 +47,7 @@ import DiamondOutlinedIcon from "@mui/icons-material/DiamondOutlined";
 import axios from "axios";
 import { withSellableInventory } from "../../utils/productInventory";
 import getOrderLinkUtm from "../../utils/orderLinkUtm";
+import { DEFAULT_ORDER_DOSAGE, ORDER_DOSAGE_OPTIONS } from "../../utils/orderDosage";
 
 import OrderDetailsPopup from "../../ShopifyOrders/OrderDetailsPopup";
 
@@ -153,6 +154,7 @@ export default function WhatsAppCartDrawer({
   const [paymentMethod, setPaymentMethod] = useState("COD");
   const [lastPaymentMethod, setLastPaymentMethod] = useState("");
   const [partialPaidAmount, setPartialPaidAmount] = useState("");
+  const [dosageOrdered, setDosageOrdered] = useState(DEFAULT_ORDER_DOSAGE);
   const [paymentLink, setPaymentLink] = useState("");
   const [transactionId, setTransactionId] = useState("");
   const [generatingPaymentLink, setGeneratingPaymentLink] = useState(false);
@@ -244,6 +246,7 @@ export default function WhatsAppCartDrawer({
   const linkInputsFingerprint = JSON.stringify({
     paymentMethod,
     partialPaidAmount,
+    dosageOrdered,
     discount,
     discountType,
     shippingCharge,
@@ -288,6 +291,7 @@ export default function WhatsAppCartDrawer({
     setPaymentMethod("COD");
     setLastPaymentMethod("");
     setPartialPaidAmount("");
+    setDosageOrdered(DEFAULT_ORDER_DOSAGE);
     setPaymentLink("");
     setOrderLinkUrl("");
     setOrderLinkId("");
@@ -523,6 +527,7 @@ export default function WhatsAppCartDrawer({
         discountType,
         discountValue: toSafeNumber(discount, 0),
         paymentMode: paymentMethod,
+        dosageOrdered,
         partialPayment: paymentMethod === "COD"
           ? { type: "percentage", value: 10 }
           : { type: "amount", value: partialPaidNumber },
@@ -1340,6 +1345,20 @@ export default function WhatsAppCartDrawer({
         <Typography variant="body2" sx={{ color: "#475569", mb: 1 }}>
           Or let the customer review the cart, edit delivery details, and complete payment themselves.
         </Typography>
+        <TextField
+          select
+          fullWidth
+          size="small"
+          label="Dosage Ordered"
+          value={dosageOrdered}
+          onChange={(event) => setDosageOrdered(event.target.value)}
+          helperText="Saved to Retention Sales when this link is completed."
+          sx={{ mb: 1.5 }}
+        >
+          {ORDER_DOSAGE_OPTIONS.map((option) => (
+            <MenuItem key={option} value={option}>{option}</MenuItem>
+          ))}
+        </TextField>
         <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
           <Button
             variant="contained"

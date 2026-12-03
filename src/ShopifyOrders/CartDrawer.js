@@ -47,6 +47,7 @@ import axios from "axios";
 import { withSellableInventory } from "../utils/productInventory";
 import getOrderLinkUtm from "../utils/orderLinkUtm";
 import { roundMoney } from "../utils/money";
+import { DEFAULT_ORDER_DOSAGE, ORDER_DOSAGE_OPTIONS } from "../utils/orderDosage";
 
 import {
   addToCart,
@@ -236,6 +237,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
   const [copyStatus, setCopyStatus] = useState("");
 
   const [partialPaidAmount, setPartialPaidAmount] = useState("");
+  const [dosageOrdered, setDosageOrdered] = useState(DEFAULT_ORDER_DOSAGE);
   const [isFutureOrder, setIsFutureOrder] = useState(false);
   const [futureOrderDate, setFutureOrderDate] = useState("");
   const [futureOrderId, setFutureOrderId] = useState(null);
@@ -273,6 +275,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
   const orderLinkInputsFingerprint = JSON.stringify({
     paymentMethod,
     partialPaidAmount,
+    dosageOrdered,
     discountType,
     discountValue,
     appliedDiscount,
@@ -306,6 +309,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     if (previousOrderLinkCustomer.current && previousOrderLinkCustomer.current !== orderLinkCustomerFingerprint) {
       setOrderLinkUrl("");
       setOrderLinkId("");
+      setDosageOrdered(DEFAULT_ORDER_DOSAGE);
       setCopyStatus("Customer changed. Create a new 7-day link before sharing.");
     }
     previousOrderLinkCustomer.current = orderLinkCustomerFingerprint;
@@ -974,6 +978,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
           (discountType === "percentage" ? discountValue : appliedDiscount) || 0
         ),
         paymentMode: paymentMethod,
+        dosageOrdered,
         partialPayment: paymentMethod === "COD"
           ? { type: "percentage", value: 5 }
           : { type: "amount", value: partialAmount },
@@ -2512,37 +2517,55 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                   )}
                   {repunchError && <Alert severity="error" sx={{ mb: 2 }}>{repunchError}</Alert>}
                   {paymentMethod && (
-                    <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
-                      <Button
-                        variant="contained"
-                        color="success"
-                        onClick={handleCreateOrder}
-                        disabled={
-                          isOrderLoading ||
-                          (Boolean(repunchSource) && (repunchLocked || !cart.length || Number(finalTotal) <= 0)) ||
-                          (Boolean(repunchSource) && repunchIdentityLoading) ||
-                          !confirmedAddress ||
-                          (isFutureOrder && !futureOrderDate) ||
-                          (paymentMethod === "Prepaid" && transactionId.trim() === "") ||
-                          (paymentMethod === "Partial Paid" &&
-                            (Number(partialPaidAmount || 0) <= 0 ||
-                              Number(partialPaidAmount || 0) >= Math.max(0, Number(finalTotal || 0)) ||
-                              transactionId.trim() === ""))
-                        }
-                        sx={buttonStyle}
-                      >
-                        {isOrderLoading ? <CircularProgress size={20} sx={{ color: "lightgreen" }} /> : repunchSource ? "Repunch Order" : "Create Order"}
-                      </Button>
-                      <Button
-                        variant="outlined"
-                        startIcon={<LinkIcon />}
-                        onClick={handleCreateOrderLink}
-                        disabled={Boolean(repunchSource) || creatingOrderLink || !confirmedAddress || !cart.length || !paymentMethod || isFutureOrder}
-                        sx={buttonStyle}
-                      >
-                        {creatingOrderLink ? "Creating link..." : orderLinkUrl ? "Regenerate 7-day link" : "Create 7-day link"}
-                      </Button>
-                    </Box>
+                    <>
+                      {!repunchSource && !isFutureOrder && (
+                        <TextField
+                          select
+                          fullWidth
+                          size="small"
+                          label="Dosage Ordered"
+                          value={dosageOrdered}
+                          onChange={(event) => setDosageOrdered(event.target.value)}
+                          helperText="Saved to Retention Sales when the 7-day link is completed."
+                          sx={{ mb: 1.5 }}
+                        >
+                          {ORDER_DOSAGE_OPTIONS.map((option) => (
+                            <MenuItem key={option} value={option}>{option}</MenuItem>
+                          ))}
+                        </TextField>
+                      )}
+                      <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
+                        <Button
+                          variant="contained"
+                          color="success"
+                          onClick={handleCreateOrder}
+                          disabled={
+                            isOrderLoading ||
+                            (Boolean(repunchSource) && (repunchLocked || !cart.length || Number(finalTotal) <= 0)) ||
+                            (Boolean(repunchSource) && repunchIdentityLoading) ||
+                            !confirmedAddress ||
+                            (isFutureOrder && !futureOrderDate) ||
+                            (paymentMethod === "Prepaid" && transactionId.trim() === "") ||
+                            (paymentMethod === "Partial Paid" &&
+                              (Number(partialPaidAmount || 0) <= 0 ||
+                                Number(partialPaidAmount || 0) >= Math.max(0, Number(finalTotal || 0)) ||
+                                transactionId.trim() === ""))
+                          }
+                          sx={buttonStyle}
+                        >
+                          {isOrderLoading ? <CircularProgress size={20} sx={{ color: "lightgreen" }} /> : repunchSource ? "Repunch Order" : "Create Order"}
+                        </Button>
+                        <Button
+                          variant="outlined"
+                          startIcon={<LinkIcon />}
+                          onClick={handleCreateOrderLink}
+                          disabled={Boolean(repunchSource) || creatingOrderLink || !confirmedAddress || !cart.length || !paymentMethod || isFutureOrder}
+                          sx={buttonStyle}
+                        >
+                          {creatingOrderLink ? "Creating link..." : orderLinkUrl ? "Regenerate 7-day link" : "Create 7-day link"}
+                        </Button>
+                      </Box>
+                    </>
                   )}
 
                   {isFutureOrder && (
