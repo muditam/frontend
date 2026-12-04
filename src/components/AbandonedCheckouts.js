@@ -26,6 +26,7 @@ import axios from "axios";
 import SearchIcon from "@mui/icons-material/Search";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import { clearCachedData, getCachedData } from "../utils/apiCache";
+import AbandonedPurchaseStatus from "./AbandonedPurchaseStatus";
 
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
 const ABANDONED_CACHE_TTL_MS = 60 * 1000;
@@ -37,19 +38,38 @@ const api = axios.create({
 });
 
 const DATE_FILTERS = ["All time", "Custom range", "Today", "Yesterday"];
+const IST_TIME_ZONE = "Asia/Kolkata";
+
+function dateKeyInIST(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: IST_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function shiftDateKey(dateKey, days) {
+  const date = new Date(`${dateKey}T00:00:00.000Z`);
+  if (!Number.isFinite(date.getTime())) return "";
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function getISTBoundary(dateKey, endOfDay = false) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ""))) return "";
+  const time = endOfDay ? "23:59:59.999" : "00:00:00.000";
+  const date = new Date(`${dateKey}T${time}+05:30`);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : "";
+}
 
 const getDateRange = (label) => {
   if (label === "All time" || label === "Custom range") return { start: "", end: "" };
-  const now = dayjs();
-  let start = null, end = null;
-  switch (label) {
-    case "Today":
-      start = now.startOf("day"); end = now.endOf("day"); break;
-    case "Yesterday":
-      start = now.subtract(1, "day").startOf("day"); end = now.subtract(1, "day").endOf("day"); break;
-    default: break;
-  }
-  return { start: start ? start.toISOString() : "", end: end ? end.toISOString() : "" };
+  const today = dateKeyInIST();
+  const dateKey = label === "Yesterday" ? shiftDateKey(today, -1) : today;
+  return { start: getISTBoundary(dateKey), end: getISTBoundary(dateKey, true) };
 };
 
 function formatMoney(value, currency = "INR") {
@@ -139,8 +159,15 @@ export default function AbandonedCheckouts() {
   const [assignedFilter, setAssignedFilter] = useState("");
   const effectiveAssigned = isAgent ? "assigned" : assignedFilter; // NEW: derived
 
-  const start = quickRange === "Custom range" ? customStart : quick.start;
-  const end = quickRange === "Custom range" ? customEnd : quick.end;
+  const customRange = useMemo(
+    () => ({
+      start: getISTBoundary(customStart),
+      end: getISTBoundary(customEnd, true),
+    }),
+    [customStart, customEnd]
+  );
+  const start = quickRange === "Custom range" ? customRange.start : quick.start;
+  const end = quickRange === "Custom range" ? customRange.end : quick.end;
 
   // Load current user (SESSION) and mark resolved
   useEffect(() => {
@@ -273,7 +300,10 @@ export default function AbandonedCheckouts() {
     agentEmployeeId,
   ]);
 
-  const onSearch = () => { setPage(0); fetchData(); };
+  const onSearch = () => {
+    if (page === 0) fetchData();
+    else setPage(0);
+  };
 
   const onSaveAssign = async (row) => {
     const expertId = assignments[row._id] || row?.assignedExpert?._id;
@@ -309,9 +339,14 @@ export default function AbandonedCheckouts() {
   };
 
   return (
-    <Box p={2}>
+    <Box sx={{ p: { xs: 1.5, md: 2.5 }, bgcolor: "#f7f8fb", minHeight: "100%" }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-        <Typography variant="h6" fontWeight={700}>Abandoned Checkouts</Typography>
+        <Box>
+          <Typography variant="h6" fontWeight={750}>Abandoned Checkouts</Typography>
+          <Typography variant="body2" color="text.secondary">
+            Review checkout activity, purchase status, and expert assignment.
+          </Typography>
+        </Box>
         <Stack direction="row" spacing={1.5} alignItems="center">
           <Typography
             variant="body2"
@@ -323,20 +358,33 @@ export default function AbandonedCheckouts() {
         </Stack>
       </Stack>
 
-      <Paper sx={{ p: 2, mb: 2 }}>
-        <Stack direction={{ xs: "column", md: "row" }} spacing={2} alignItems="center">
+      <Paper variant="outlined" sx={{ p: 2, mb: 2, borderRadius: 3, bgcolor: "background.paper" }}>
+        <Stack
+          direction={{ xs: "column", md: "row" }}
+          spacing={1.5}
+          alignItems={{ xs: "stretch", md: "center" }}
+          useFlexGap
+          flexWrap="wrap"
+        >
           <TextField
             label="Search (name/phone/email/order/checkout/product)"
             size="small"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && onSearch()}
-            sx={{ minWidth: 320 }}
+            sx={{ minWidth: { xs: "100%", md: 320 } }}
           />
 
           <FormControl size="small" sx={{ minWidth: 180 }}>
             <InputLabel>Range</InputLabel>
-            <Select label="Range" value={quickRange} onChange={(e) => setQuickRange(e.target.value)}>
+            <Select
+              label="Range"
+              value={quickRange}
+              onChange={(e) => {
+                setQuickRange(e.target.value);
+                setPage(0);
+              }}
+            >
               {DATE_FILTERS.map((opt) => (
                 <MenuItem key={opt} value={opt}>{opt}</MenuItem>
               ))}
@@ -346,20 +394,24 @@ export default function AbandonedCheckouts() {
           {quickRange === "Custom range" && (
             <>
               <TextField
-                label="Start (ISO)"
+                label="From date"
+                type="date"
                 size="small"
-                placeholder="2025-08-01T00:00:00.000Z"
                 value={customStart}
                 onChange={(e) => setCustomStart(e.target.value)}
-                sx={{ minWidth: 280 }}
+                InputLabelProps={{ shrink: true }}
+                inputProps={{ max: customEnd || undefined }}
+                sx={{ minWidth: 170 }}
               />
               <TextField
-                label="End (ISO)"
+                label="To date"
+                type="date"
                 size="small"
-                placeholder="2025-08-18T23:59:59.999Z"
                 value={customEnd}
                 onChange={(e) => setCustomEnd(e.target.value)}
-                sx={{ minWidth: 280 }}
+                InputLabelProps={{ shrink: true }}
+                inputProps={{ min: customStart || undefined }}
+                sx={{ minWidth: 170 }}
               />
             </>
           )}
@@ -394,10 +446,10 @@ export default function AbandonedCheckouts() {
         </Stack>
       </Paper>
 
-      <Paper>
+      <Paper variant="outlined" sx={{ borderRadius: 3, overflow: "hidden" }}>
         <TableContainer>
           <Table size="small">
-            <TableHead>
+            <TableHead sx={{ bgcolor: "#f1f4f8" }}>
               <TableRow>
                 <TableCell>Date</TableCell>
                 <TableCell>Customer</TableCell>
@@ -405,6 +457,7 @@ export default function AbandonedCheckouts() {
                 <TableCell>Products (Title / Variant / Qty / Final Line Price)</TableCell>
                 <TableCell>Total</TableCell>
                 <TableCell>State</TableCell>
+                <TableCell>Status</TableCell>
                 <TableCell>Assign Expert</TableCell>
                 <TableCell align="right">Actions</TableCell>
               </TableRow>
@@ -412,9 +465,9 @@ export default function AbandonedCheckouts() {
 
             <TableBody>
               {loading ? (
-                <TableRow><TableCell colSpan={8} align="center"><CircularProgress size={24} /></TableCell></TableRow>
+                <TableRow><TableCell colSpan={9} align="center"><CircularProgress size={24} /></TableCell></TableRow>
               ) : rows.length === 0 ? (
-                <TableRow><TableCell colSpan={8} align="center">No data</TableCell></TableRow>
+                <TableRow><TableCell colSpan={9} align="center">No data</TableCell></TableRow>
               ) : (
                 rows.map((r) => {
                   const items = Array.isArray(r.items) ? r.items : [];
@@ -451,6 +504,10 @@ export default function AbandonedCheckouts() {
 
                       <TableCell>
                         {r.customer?.state || "-"} 
+                      </TableCell>
+
+                      <TableCell>
+                        <AbandonedPurchaseStatus row={r} />
                       </TableCell>
 
                       <TableCell>
