@@ -13,6 +13,7 @@ import AcquisitionTicketingLeads from "./pages/AcquisitionTicketingLeads";
 import SalesMySales from "./pages/sales/SalesMySales";
 import RetentionLeads from "./pages/retention/RetentionLeads";
 import HealthExpert from "./pages/retention/HealthExpert";
+import HealthExpertLeads from "./pages/retention/HealthExpertLeads";
 import RetentionSales from "./pages/retention/RetentionSales";
 import RetentionOverviewCombined from "./pages/retention/RetentionOverviewCombined";
 import RetentionOverviewCategoryDetails from "./pages/retention/RetentionOverviewCategoryDetails";
@@ -445,6 +446,7 @@ function AppLayout() {
             }
           />
           <Route path="/health-expert" element={<PrivateRoute><PermissionRoute permissionKey="healthExpert"><HealthExpert /></PermissionRoute></PrivateRoute>} />
+          <Route path="/health-expert-leads" element={<PrivateRoute><PermissionRoute permissionKey="healthExpertLeads"><HealthExpertLeads /></PermissionRoute></PrivateRoute>} />
           <Route
             path="/retention/sales"
             element={
