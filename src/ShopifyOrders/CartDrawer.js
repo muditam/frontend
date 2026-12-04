@@ -556,6 +556,15 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     return digits;
   }
 
+  const isUsableShippingAddress = (address) => {
+    if (!address || typeof address !== "object") return false;
+    return Boolean(
+      String(address.address1 || "").trim() &&
+        String(address.city || "").trim() &&
+        String(address.pincode || address.zip || "").trim()
+    );
+  };
+
   const mapShopifyAddresses = (customer = {}, fallbackPhone = "") => {
     const candidates = Array.isArray(customer.addresses) ? [...customer.addresses] : [];
     const defaultAddress = customer.default_address;
@@ -563,20 +572,22 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
       candidates.unshift(defaultAddress);
     }
     const customerEmail = String(customer.email || "").trim();
-    return candidates.map((address) => ({
-      id: address.id,
-      customerId: customer.id,
-      fullName: `${address.first_name || customer.first_name || ""} ${address.last_name || customer.last_name || ""}`.trim(),
-      phone: address.phone || fallbackPhone,
-      email: String(address.email || customerEmail).trim(),
-      address1: address.address1 || "",
-      address2: address.address2 || "",
-      city: address.city || "",
-      state: address.province || "",
-      country: address.country || "",
-      pincode: address.zip || "",
-      valid: true,
-    }));
+    return candidates
+      .filter(isUsableShippingAddress)
+      .map((address) => ({
+        id: address.id,
+        customerId: customer.id,
+        fullName: `${address.first_name || customer.first_name || ""} ${address.last_name || customer.last_name || ""}`.trim(),
+        phone: address.phone || fallbackPhone,
+        email: String(address.email || customerEmail).trim(),
+        address1: address.address1 || "",
+        address2: address.address2 || "",
+        city: address.city || "",
+        state: address.province || "",
+        country: address.country || "",
+        pincode: address.zip || "",
+        valid: true,
+      }));
   };
 
 
@@ -643,7 +654,9 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
 
       if (ordersResult.status === "fulfilled") {
         const ordersRes = ordersResult.value;
-        const fetchedAddresses = ordersRes.data.addresses || [];
+        let fetchedAddresses = Array.isArray(ordersRes.data.addresses)
+          ? ordersRes.data.addresses.filter(isUsableShippingAddress)
+          : [];
         if (["COD", "Prepaid", "Partial Paid"].includes(ordersRes.data.lastPaymentMethod)) {
           setLastPaymentMethod(ordersRes.data.lastPaymentMethod);
           dispatch(setPaymentMethod(ordersRes.data.lastPaymentMethod));
@@ -655,6 +668,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
 
         if (fetchedAddresses.length === 0) {
           dispatch(setAddressCategory("new"));
+          dispatch(setSelectedAddressIndex(null));
         } else {
           dispatch(setAddressCategory("existing"));
           dispatch(setSelectedAddressIndex(0));
@@ -901,8 +915,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
       return (selectedAddressIndex !== null &&
         selectedAddressIndex !== undefined &&
         addresses[selectedAddressIndex] &&
-        addresses[selectedAddressIndex].address1?.trim() !== "" &&
-        addresses[selectedAddressIndex].address2?.trim() !== ""
+        isUsableShippingAddress(addresses[selectedAddressIndex])
       );
     } else if (addressCategory === "new") {
       return (
