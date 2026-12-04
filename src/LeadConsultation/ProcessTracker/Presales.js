@@ -14,6 +14,8 @@ import {
   Checkbox,
 } from "@mui/material";
 import axios from "axios";
+import useLiveCallForm from './useLiveCallForm';
+import CallAutofillStatus from './CallAutofillStatus';
 
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
 
@@ -149,30 +151,16 @@ const Presales = ({ customerId, parentLeadStatus }) => {
   ];
 
   const [assignExpertOptions, setAssignExpertOptions] = useState([]);
+  const callForm = useLiveCallForm({ api, customerId, section: 'presales', onData: saved => {
+    setFormData(prev => ({ ...prev, ...saved }));
+    if (saved.checklist) setChecklist(saved.checklist);
+  } });
 
   useEffect(() => {
     let isMounted = true;
 
     const fetchData = async () => {
       try {
-        if (customerId) {
-          const response = await api.get("/api/consultation-details", {
-            params: { customerId },
-          });
-
-          if (!isMounted) return;
-
-          if (response.data && response.data.length > 0) {
-            const savedPresales = response.data[0].presales;
-            if (savedPresales) {
-              setFormData((prev) => ({ ...prev, ...savedPresales }));
-              if (savedPresales.checklist) {
-                setChecklist(savedPresales.checklist);
-              }
-            }
-          }
-        }
-
         const employeeResponse = await api.get("/api/employees");
         if (!isMounted) return;
 
@@ -205,7 +193,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
     }));
   }, [parentLeadStatus]);
 
-  const autoSavePresales = (updatedFormData, updatedChecklist) => {
+  const autoSavePresales = (updatedFormData, updatedChecklist, changedField) => {
     if (!customerId) return;
 
     const dataToSave = {
@@ -217,7 +205,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
     delete dataToSave.notes;
 
     if (dataToSave.weight === "") {
-      delete dataToSave.weight;
+      dataToSave.weight = null;
     } else if (dataToSave.weight !== undefined && dataToSave.weight !== null) {
       dataToSave.weight = Number(dataToSave.weight);
     }
@@ -226,12 +214,8 @@ const Presales = ({ customerId, parentLeadStatus }) => {
       delete dataToSave.assignExpert;
     }
 
-    const payload = {
-      customerId,
-      presales: dataToSave,
-    };
-
-    api.post("/api/consultation-details", payload).catch((error) =>
+    const partial = changedField === 'checklist' ? { checklist: updatedChecklist } : { [changedField]: dataToSave[changedField] };
+    callForm.save(partial).catch((error) =>
       console.error(
         "Error auto-saving presales data:",
         error?.response?.data || error.message
@@ -241,11 +225,12 @@ const Presales = ({ customerId, parentLeadStatus }) => {
 
   const handleChange = (e) => {
     const { name, value } = e.target;
+    callForm.markEdited(name);
     const updatedFormData = { ...formData, [name]: value };
     setFormData(updatedFormData);
 
     if (name !== "notes") {
-      autoSavePresales(updatedFormData, checklist);
+      autoSavePresales(updatedFormData, checklist, name);
     }
   };
 
@@ -266,7 +251,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
 
       const updatedFormData = { ...formData, file };
       setFormData(updatedFormData);
-      autoSavePresales(updatedFormData, checklist);
+      autoSavePresales(updatedFormData, checklist, 'file');
     }
   };
 
@@ -280,21 +265,13 @@ const Presales = ({ customerId, parentLeadStatus }) => {
     const { name, checked } = e.target;
     const updatedChecklist = { ...checklist, [name]: checked };
     setChecklist(updatedChecklist);
-    autoSavePresales(formData, updatedChecklist);
+    autoSavePresales(formData, updatedChecklist, 'checklist');
   };
 
   const handleSaveNotes = () => {
     if (!customerId) return;
 
-    const payload = {
-      customerId,
-      presales: {
-        notes: formData.notes,
-      },
-    };
-
-    api
-      .post("/api/consultation-details", payload)
+    callForm.save({ notes: formData.notes })
       .catch((error) =>
         console.error(
           "Error saving notes:",
@@ -309,6 +286,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
   return (
     <Box sx={{ display: "flex", height: "100%" }}>
       <Box sx={{ width: "80%", p: 2 }}>
+        <CallAutofillStatus provenance={callForm.provenance} saveError={callForm.saveError} onConfirm={field => callForm.save({ [field.field.split('.')[1]]: field.value }).catch(() => {})} />
         <form>
           <Grid container spacing={2}>
             <Grid item xs={6} sx={cellStyle}>
@@ -429,6 +407,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
                 >
                   <MenuItem value="Vegetarian">Vegetarian</MenuItem>
                   <MenuItem value="Non-vegetarian">Non-vegetarian</MenuItem>
+                  <MenuItem value="Eggetarian">Eggetarian</MenuItem>
                   <MenuItem value="Vegan">Vegan</MenuItem>
                 </Select>
               </FormControl>

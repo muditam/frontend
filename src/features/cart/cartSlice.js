@@ -114,6 +114,26 @@ const cartSlice = createSlice({
     setCustomerId: (state, action) => {
       state.customerId = action.payload;
     },
+    setTrustedCustomerIdentity: (state, action) => {
+      const customerId = String(action.payload?.customerId || "");
+      const customerName = String(action.payload?.customerName || "");
+      const phoneNumber = String(action.payload?.contactNumber || "");
+      state.customerId = customerId;
+      state.customerName = customerName;
+      state.phoneNumber = phoneNumber;
+      state.newAddress = {
+        ...state.newAddress,
+        fullName: customerName,
+        phone: phoneNumber,
+      };
+      if (state.confirmedAddress) {
+        state.confirmedAddress = {
+          ...state.confirmedAddress,
+          fullName: customerName,
+          phone: phoneNumber,
+        };
+      }
+    },
     setBillingSameAsShipping: (state, action) => {
       state.billingSameAsShipping = action.payload;
     },
@@ -143,6 +163,7 @@ export const {
   setTransactionId,
   setCustomerName,
   setCustomerId,
+  setTrustedCustomerIdentity,
   setBillingSameAsShipping,
 } = cartSlice.actions;
 
