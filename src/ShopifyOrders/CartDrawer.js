@@ -584,6 +584,21 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
   const handleCheckPhone = async () => {
     if (repunchSource) return;
     const standardizedPhone = standardizePhoneNumber(phoneNumber);
+    if (standardizedPhone.length !== 10) {
+      setCustomerLookupError("Enter a valid 10-digit phone number, then try again.");
+      return;
+    }
+    const previousLookupState = {
+      addresses,
+      addressCategory,
+      selectedAddressIndex,
+      customerId,
+      customerName,
+      confirmedAddress,
+      addressConfirmed,
+      paymentMethod,
+      lastPaymentMethod,
+    };
     const requestId = customerLookupRequestId.current + 1;
     customerLookupRequestId.current = requestId;
     customerLookupAbortController.current?.abort();
@@ -701,12 +716,39 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
         return;
       }
       console.error("Error checking phone:", err);
+      const sameVerifiedPhone =
+        lastVerifiedCustomerPhone.current === standardizedPhone;
+      if (sameVerifiedPhone) {
+        dispatch(setAddresses(previousLookupState.addresses));
+        dispatch(setAddressCategory(previousLookupState.addressCategory));
+        dispatch(setSelectedAddressIndex(previousLookupState.selectedAddressIndex));
+        dispatch(setCustomerId(previousLookupState.customerId));
+        dispatch(setCustomerName(previousLookupState.customerName));
+        dispatch(setConfirmedAddress(previousLookupState.confirmedAddress));
+        dispatch(setAddressConfirmed(previousLookupState.addressConfirmed));
+        dispatch(setPaymentMethod(previousLookupState.paymentMethod));
+        setLastPaymentMethod(previousLookupState.lastPaymentMethod);
+      } else {
+        dispatch(setAddresses([]));
+        dispatch(setAddressCategory("new"));
+        dispatch(setSelectedAddressIndex(null));
+        dispatch(setCustomerId(""));
+        dispatch(setCustomerName(""));
+        dispatch(setConfirmedAddress(null));
+        dispatch(setAddressConfirmed(false));
+        setLastPaymentMethod("");
+      }
+      setShowCreateCustomerPopup(false);
+      setCustomerCountryCodeFix(null);
+      setCustomerPromptMessage("");
+      setCustomerPopupError("");
+      setAddressFetchMessage("");
       const serverMessage =
         err?.response?.data?.message || err?.response?.data?.error;
       setCustomerLookupError(
-        serverMessage
-          ? `Shopify customer lookup failed: ${serverMessage}`
-          : "Shopify customer lookup failed. Please retry."
+        typeof serverMessage === "string" && serverMessage.trim()
+          ? `${serverMessage.trim()} Please retry the Shopify customer check.`
+          : "Shopify customer lookup could not be completed. Please retry."
       );
     } finally {
       if (requestId === customerLookupRequestId.current) {
@@ -786,6 +828,24 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
             }`.trim()
           )
         );
+      }
+
+      const updatedPhone =
+        response.data?.updatedPhone || customerCountryCodeFix.suggestedPhone;
+      if (updatedPhone) {
+        const updatedLastTen = updatedPhone.replace(/\D/g, "").slice(-10);
+        dispatch(setAddresses(addresses.map((address) => {
+          const addressLastTen = String(address.phone || "").replace(/\D/g, "").slice(-10);
+          return addressLastTen === updatedLastTen
+            ? { ...address, phone: updatedPhone }
+            : address;
+        })));
+        if (confirmedAddress) {
+          const confirmedLastTen = String(confirmedAddress.phone || "").replace(/\D/g, "").slice(-10);
+          if (confirmedLastTen === updatedLastTen) {
+            dispatch(setConfirmedAddress({ ...confirmedAddress, phone: updatedPhone }));
+          }
+        }
       }
 
       setShowCreateCustomerPopup(false);
