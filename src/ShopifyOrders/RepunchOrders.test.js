@@ -4,7 +4,13 @@ import { Provider } from 'react-redux';
 import { MemoryRouter } from 'react-router-dom';
 import { configureStore } from '@reduxjs/toolkit';
 import axios from 'axios';
-import cartReducer, { setPhoneNumber, addToCart } from '../features/cart/cartSlice';
+import cartReducer, {
+  addToCart,
+  setAddresses,
+  setCustomerId,
+  setCustomerName,
+  setPhoneNumber,
+} from '../features/cart/cartSlice';
 import { createRepunchStore } from './RepunchCheckout';
 import CartDrawer from './CartDrawer';
 import RepunchOrdersPage from './RepunchOrdersPage';
@@ -208,3 +214,64 @@ for (const repunch of [true, false]) {
     await waitFor(() => expect(axios.get).toHaveBeenCalled());
   });
 }
+
+test('customer lookup failure is visible, retryable, and restores the verified customer state', async () => {
+  const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const store = checkoutStore();
+  const savedAddress = {
+    id: 77,
+    fullName: 'Saved Customer',
+    phone: '9999999999',
+    address1: 'Saved Road',
+    address2: 'Block A',
+    city: 'Delhi',
+    state: 'Delhi',
+    country: 'India',
+    pincode: '110001',
+  };
+  store.dispatch(setCustomerId('verified-customer'));
+  store.dispatch(setCustomerName('Saved Customer'));
+  store.dispatch(setAddresses([savedAddress]));
+  let customerChecks = 0;
+  axios.get.mockImplementation((url) => {
+    if (url.includes('/api/shopify/products')) return Promise.resolve({ data: [] });
+    if (url.includes('/api/shopify/customer-orders')) {
+      return Promise.resolve({
+        data: {
+          addresses: [{ ...savedAddress, id: 88, address1: 'Partially loaded road' }],
+          lastPaymentMethod: 'COD',
+        },
+      });
+    }
+    if (url.includes('/api/shopify/customer?phone=')) {
+      customerChecks += 1;
+      if (customerChecks === 1) {
+        return Promise.reject({
+          response: { data: { message: 'Shopify phone-owner verification failed.' } },
+        });
+      }
+      return Promise.resolve({
+        data: { id: 'verified-customer', first_name: 'Saved', last_name: 'Customer' },
+      });
+    }
+    return Promise.resolve({ data: [] });
+  });
+
+  try {
+    render(<Provider store={store}><CartDrawer closeDrawer={() => {}} /></Provider>);
+    fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Check$/i }));
+
+    await screen.findByText(/Shopify phone-owner verification failed.*Please retry/i);
+    expect(store.getState().cart.customerId).toBe('verified-customer');
+    expect(store.getState().cart.customerName).toBe('Saved Customer');
+    expect(store.getState().cart.addresses).toEqual([savedAddress]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(customerChecks).toBe(2));
+    await waitFor(() => expect(screen.queryByText(/phone-owner verification failed/i)).toBeNull());
+    expect(store.getState().cart.customerId).toBe('verified-customer');
+  } finally {
+    errorLog.mockRestore();
+  }
+});
