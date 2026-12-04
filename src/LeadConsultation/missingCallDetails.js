@@ -1,0 +1,51 @@
+// Keep these labels aligned with the patient-detail inputs in the two LMS forms.
+// Workflow controls (lead status, assignee, checklist, upload) are not patient details.
+export const CALL_DETAIL_FIELDS = {
+  presales: [
+    ["doctorCons", "Doctor Consultation By"],
+    ["hba1c", "HbA1c (%)"],
+    ["lastTestDone", "Last Test Done"],
+    ["fastingSugar", "Fasting Sugar Levels"],
+    ["ppSugar", "PP Sugar Levels"],
+    ["durationOfDiabetes", "Duration of Diabetes"],
+    ["gender", "Gender"],
+    ["dietType", "Diet Type"],
+    ["weight", "Weight (kg)"],
+    ["sittingTime", "Sitting Time"],
+    ["exerciseRoutine", "Exercise Routine"],
+    ["outsideMeals", "Outside Meals"],
+    ["timeOfSleep", "Time of Sleep"],
+    ["notes", "Notes"],
+  ],
+  consultation: [
+    ["currentMedications", "Current Medications"],
+    ["sideEffects", "Side Effects"],
+    ["suddenSugarFluctuations", "Sudden Sugar Fluctuations"],
+    ["familyHistory", "Family History of Diabetes"],
+    ["monitorBloodSugar", "Monitor Blood Sugar"],
+    ["sugarCravings", "Sugar Cravings"],
+    ["symptoms", "Symptoms"],
+    ["otherConditions", "Other Conditions"],
+    ["stressLevel", "Stress Level"],
+    ["painInLiver", "Pain in Liver"],
+    ["gutIssues", "Gut Issues"],
+    ["energyLevels", "Energy Levels"],
+    ["sleepQuality", "Sleep Quality"],
+    ["notesCons", "Notes (cons)"],
+    ["selectedProducts", "Products Recommended"],
+  ],
+};
+
+const hasValue = value => {
+  if (value == null) return false;
+  if (typeof value === "string") return value.trim().length > 0;
+  if (Array.isArray(value)) return value.some(hasValue);
+  return true; // 0 and false are entered values, not blanks.
+};
+
+export function getMissingCallDetails(details) {
+  return Object.fromEntries(Object.entries(CALL_DETAIL_FIELDS).map(([section, fields]) => [
+    section,
+    fields.filter(([key]) => !hasValue(details?.[section]?.[key])).map(([, label]) => label),
+  ]));
+}
