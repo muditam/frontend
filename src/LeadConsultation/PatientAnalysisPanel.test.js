@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, act } from "@testing-library/react";
+import { render, screen, fireEvent, act, within } from "@testing-library/react";
 import axios from "axios";
 
 jest.mock("axios", () => ({ create: jest.fn(), get: jest.fn(), post: jest.fn() }));
@@ -58,6 +58,25 @@ async function startSource() {
   fireEvent.click(screen.getByText("View source history (optional)"));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: /refresh source history/i })); });
 }
+
+test("opens a simple missing-details list from saved Presales and Consultation values", async () => {
+  axios.get.mockImplementation(async url => {
+    if (url === "/api/consultation-details") return { data: [{
+      presales: { fastingSugar: 150, gender: "Female" },
+      consultation: { symptoms: ["Fatigue"], selectedProducts: ["Karela Jamun Fizz"] },
+    }] };
+    return { data: { brief: null, analysis: null } };
+  });
+  render(<PatientAnalysisPanel customerId="123" />);
+  await openPanel();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /view missing details/i })); });
+  const details = within(screen.getByRole("dialog", { name: /missing patient details/i }));
+  expect(details.getByText("HbA1c (%)")).toBeTruthy();
+  expect(details.getByText("Current Medications")).toBeTruthy();
+  expect(details.queryByText("Fasting Sugar Levels")).toBeNull();
+  expect(details.queryByText("Symptoms")).toBeNull();
+  expect(axios.get).toHaveBeenCalledWith("/api/consultation-details", expect.objectContaining({ params: { customerId: "123" } }));
+});
 
 test("source history accepts raw state and reloads saved analysis on completion", async () => {
   let reads = 0;

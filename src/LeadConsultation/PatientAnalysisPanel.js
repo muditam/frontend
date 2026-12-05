@@ -24,6 +24,7 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import axios from "axios";
 import CallBriefCard from "./CallBriefCard";
 import ShipmentHistory from "./ShipmentHistory";
+import { getMissingCallDetails } from "./missingCallDetails";
 
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
 const api = axios.create({ baseURL: API_BASE, withCredentials: true, timeout: 20000 });
@@ -231,6 +232,11 @@ export default function PatientAnalysisPanel({ customerId }) {
   const [error, setError] = useState("");
   const [brief, setBrief] = useState(null);
   const [briefLoading, setBriefLoading] = useState(false);
+  const [missingDetailsOpen, setMissingDetailsOpen] = useState(false);
+  const [missingDetails, setMissingDetails] = useState(null);
+  const [missingDetailsLoading, setMissingDetailsLoading] = useState(false);
+  const [missingDetailsError, setMissingDetailsError] = useState("");
+  const missingDetailsController = useRef(null);
   const [pipeline, setPipeline] = useState({});
   const pipelineRef = useRef({});
   const [watchExpired, setWatchExpired] = useState(false);
@@ -271,6 +277,12 @@ export default function PatientAnalysisPanel({ customerId }) {
   }, [patientId, receivePipeline]);
 
   useEffect(() => {
+    missingDetailsController.current?.abort();
+    missingDetailsController.current = null;
+    setMissingDetailsOpen(false);
+    setMissingDetails(null);
+    setMissingDetailsLoading(false);
+    setMissingDetailsError("");
     stopPolling();
     setOpen(false);
     pipelineRef.current = {};
@@ -285,11 +297,43 @@ export default function PatientAnalysisPanel({ customerId }) {
   }, [patientId, stopPolling]);
 
   const handleClose = () => {
+    missingDetailsController.current?.abort();
+    missingDetailsController.current = null;
+    setMissingDetailsOpen(false);
     stopPolling();
     setLoading(false);
     setBriefLoading(false);
     setJobs({});
     setOpen(false);
+  };
+
+  const closeMissingDetails = () => {
+    missingDetailsController.current?.abort();
+    missingDetailsController.current = null;
+    setMissingDetailsOpen(false);
+  };
+
+  const openMissingDetails = async () => {
+    missingDetailsController.current?.abort();
+    const controller = new AbortController();
+    missingDetailsController.current = controller;
+    setMissingDetailsOpen(true);
+    setMissingDetailsLoading(true);
+    setMissingDetailsError("");
+    setMissingDetails(null);
+    try {
+      const { data } = await api.get("/api/consultation-details", { params: { customerId }, signal: controller.signal });
+      if (!controller.signal.aborted && currentPatient.current === patientId) {
+        setMissingDetails(getMissingCallDetails(data?.[0]));
+      }
+    } catch (requestError) {
+      if (!controller.signal.aborted) setMissingDetailsError("Could not load the saved form details. Please try again.");
+    } finally {
+      if (missingDetailsController.current === controller) {
+        missingDetailsController.current = null;
+        setMissingDetailsLoading(false);
+      }
+    }
   };
 
   const handleOpen = async () => {
@@ -466,6 +510,9 @@ export default function PatientAnalysisPanel({ customerId }) {
               {watchExpired && " Automatic checks in this panel have paused. Close and reopen it to check again; processing continues in the background."}
             </Alert>}
             {brief?.generatedAt && <Typography variant="caption" color="text.secondary">Call brief last updated {formatDate(brief.generatedAt)}</Typography>}
+            <Box>
+              <Button size="small" variant="outlined" onClick={openMissingDetails}>View missing details</Button>
+            </Box>
             {brief ? (
               <CallBriefCard brief={brief} onLog={saveOutcome} onRefresh={refreshBrief} />
             ) : (
@@ -503,6 +550,30 @@ export default function PatientAnalysisPanel({ customerId }) {
             {briefLoading ? "Preparing…" : brief ? "Refresh call brief" : "Prepare call brief"}
           </Button>
         </DialogActions>
+      </Dialog>
+      <Dialog open={missingDetailsOpen} onClose={closeMissingDetails} fullWidth maxWidth="sm" aria-labelledby="missing-call-details-title">
+        <DialogTitle id="missing-call-details-title">Missing patient details</DialogTitle>
+        <DialogContent dividers>
+          {missingDetailsLoading ? <CircularProgress size={24} aria-label="Loading missing details" /> :
+            missingDetailsError ? <Alert severity="error">{missingDetailsError}</Alert> :
+              missingDetails && <Stack spacing={2}>
+                {[["presales", "Presales"], ["consultation", "Consultation"]].map(([section, title]) => (
+                  <Box key={section}>
+                    <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{title}</Typography>
+                    {missingDetails[section].length ? (
+                      <List dense disablePadding sx={{ pl: 2, listStyleType: "disc" }}>
+                        {missingDetails[section].map(label => (
+                          <ListItem key={label} disableGutters sx={{ display: "list-item", py: 0.25 }}>
+                            <ListItemText primary={label} />
+                          </ListItem>
+                        ))}
+                      </List>
+                    ) : <Typography variant="body2" color="text.secondary">All details recorded.</Typography>}
+                  </Box>
+                ))}
+              </Stack>}
+        </DialogContent>
+        <DialogActions><Button onClick={closeMissingDetails}>Close</Button></DialogActions>
       </Dialog>
     </>
   );
