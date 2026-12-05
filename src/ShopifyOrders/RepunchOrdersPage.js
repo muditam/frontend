@@ -32,7 +32,6 @@ export default function RepunchOrdersPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [checkedAt, setCheckedAt] = useState(null);
   const [trackingWarning, setTrackingWarning] = useState("");
   const [notice, setNotice] = useState("");
   const [source, setSource] = useState(null);
@@ -49,7 +48,7 @@ export default function RepunchOrdersPage() {
     setLoading(true);
     setError("");
     api.get("/api/repunch-orders", { params: { ...query, tab, page: page + 1, limit }, signal: controller.signal })
-      .then(({ data }) => { if (!controller.signal.aborted) { setCheckedAt(data.checkedAt || null); setTrackingWarning(data.trackingWarning || ""); setRowsTab(tab); setRows(data.data || []); setTotal(data.total || 0); } })
+      .then(({ data }) => { if (!controller.signal.aborted) { setTrackingWarning(data.trackingWarning || ""); setRowsTab(tab); setRows(data.data || []); setTotal(data.total || 0); } })
       .catch((err) => {
         if (!controller.signal.aborted) { setRowsTab(tab); setRows([]); setTotal(0); setError(err.response?.data?.message || "Unable to load orders. Please retry."); }
       })
@@ -73,7 +72,6 @@ export default function RepunchOrdersPage() {
         <Button startIcon={<RefreshIcon />} onClick={refresh} disabled={loading}>Refresh</Button>
       </Stack>
       <Typography color="text.secondary" mb={2}>Place a replacement using the existing checkout and keep it linked to its original RTO order.</Typography>
-      <Typography variant="body2" color="text.secondary" mb={2}>Tracking source: Shiptrack · {checkedAt ? `Checked ${time(checkedAt)} IST` : "Loading current tracking"} · Loads on page open. Refresh manually or automatically every 10 minutes while this page is visible.</Typography>
       {trackingWarning && <Alert severity="warning" sx={{ mb: 2 }}>{trackingWarning}</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice("")} sx={{ mb: 2 }}>{notice}</Alert>}
       {error && <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" onClick={refresh}>Retry</Button>}>{error}</Alert>}
@@ -95,21 +93,23 @@ export default function RepunchOrdersPage() {
         <TableContainer>
           <Table aria-label={history ? "Repunched orders" : "RTO orders"}>
             <TableHead><TableRow>
-              {(history ? ["Original RTO order", "Repunched order", "Customer / products", "Amount / payment", "Date / placed by", "Status"] : ["RTO order / date", "Customer / products", "Courier / AWB", "Amount", "Status / linked order", "Action"]).map((label) => <TableCell key={label} sx={{ fontWeight: 700, bgcolor: "#f1f5f9" }}>{label}</TableCell>)}
+              {(history ? ["Original RTO order", "Repunched order", "Customer / products", "Amount / payment", "Date", "Repunched by", "Status"] : ["RTO order / date", "Retention expert", "Customer / products", "Courier / AWB", "Amount", "Status / linked order", "Action"]).map((label) => <TableCell key={label} sx={{ fontWeight: 700, bgcolor: "#f1f5f9" }}>{label}</TableCell>)}
             </TableRow></TableHead>
             <TableBody>
-              {loading || rowsTab !== tab ? <TableRow><TableCell colSpan={6} align="center"><CircularProgress size={28} aria-label="Loading orders" /></TableCell></TableRow> : rows.length === 0 ? <TableRow><TableCell colSpan={6} align="center" sx={{ py: 6 }}>{error ? "Orders could not be loaded." : history ? "No repunched orders match these filters." : "No RTO orders match these filters."}</TableCell></TableRow> : rows.map((row) => history ? (
+              {loading || rowsTab !== tab ? <TableRow><TableCell colSpan={7} align="center"><CircularProgress size={28} aria-label="Loading orders" /></TableCell></TableRow> : rows.length === 0 ? <TableRow><TableCell colSpan={7} align="center" sx={{ py: 6 }}>{error ? "Orders could not be loaded." : history ? "No repunched orders match these filters." : "No RTO orders match these filters."}</TableCell></TableRow> : rows.map((row) => history ? (
                 <TableRow key={row._id}>
                   <TableCell><Typography fontWeight={700}>{row.originalOrder.orderName}</Typography><Typography variant="caption">{date(row.originalOrder.orderDate)} · {row.originalOrder.status}</Typography></TableCell>
                   <TableCell><Typography fontWeight={700}>{row.replacementOrder?.name || "Awaiting verification"}</Typography><Typography variant="caption">For {row.originalOrder.orderName}</Typography></TableCell>
                   <TableCell><Typography>{row.replacementOrder?.customerName || row.originalOrder.customerName || "—"}</Typography><Typography variant="body2">{row.replacementOrder?.contactNumber || row.originalOrder.contactNumber || "—"}</Typography><Typography variant="caption" color="text.secondary">{productsLabel(row.replacementOrder?.products || row.originalOrder.products)}</Typography></TableCell>
                   <TableCell>{money(row.replacementOrder?.amount)}<Typography variant="caption" display="block">{row.replacementOrder?.paymentMode || "—"}</Typography><Typography variant="caption" color="text.secondary">Original: {money(row.originalOrder.amount)}</Typography></TableCell>
-                  <TableCell>{date(row.displayDate)}<Typography variant="body2">{row.createdBy?.name || row.createdBy?.id || "—"}</Typography></TableCell>
+                  <TableCell>{date(row.displayDate)}</TableCell>
+                  <TableCell>{row.createdBy?.name || row.createdBy?.id || "—"}</TableCell>
                   <TableCell><Chip size="small" label={stateLabel(row.status)} color={row.status === "completed" ? "success" : "warning"} /><Typography variant="body2" mt={1}>{row.shipment?.[0]?.shipment_status || (row.status === "completed" ? "Shipment status pending" : "Check Shopify before any further action.")}</Typography>{row.shipment?.[0]?.tracking_number && <Typography variant="caption">{row.shipment[0].tracking_number}</Typography>}{row.lastError && <Typography variant="caption" color="error" display="block">{row.lastError}</Typography>}</TableCell>
                 </TableRow>
               ) : (
                 <TableRow key={row._id}>
                   <TableCell><Typography fontWeight={700}>{row.orderName}</Typography><Typography variant="body2" color="text.secondary">{date(row.displayDate)}</Typography></TableCell>
+                  <TableCell>{row.agentName || "—"}</TableCell>
                   <TableCell><Typography>{row.customerName || "—"}</Typography><Typography variant="body2">{row.contactNumber || "—"}</Typography><Typography variant="caption" color="text.secondary">{productsLabel(row.products)}</Typography></TableCell>
                   <TableCell>{row.courier || "—"}<Typography variant="body2">{row.trackingNumber || "—"}</Typography></TableCell>
                   <TableCell>{money(row.amount)}</TableCell>

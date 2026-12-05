@@ -4,7 +4,13 @@ import { Provider } from 'react-redux';
 import { MemoryRouter } from 'react-router-dom';
 import { configureStore } from '@reduxjs/toolkit';
 import axios from 'axios';
-import cartReducer, { setPhoneNumber } from '../features/cart/cartSlice';
+import cartReducer, {
+  addToCart,
+  setAddresses,
+  setCustomerId,
+  setCustomerName,
+  setPhoneNumber,
+} from '../features/cart/cartSlice';
 import { createRepunchStore } from './RepunchCheckout';
 import CartDrawer from './CartDrawer';
 import RepunchOrdersPage from './RepunchOrdersPage';
@@ -16,13 +22,14 @@ jest.mock('axios', () => {
 jest.mock('react-confetti', () => () => null);
 jest.mock('./OrderDetailsPopup', () => () => null);
 
-const source = { _id: 'shiptrack:19017263939894', orderName: '#MA100', customerName: 'RTO Customer', contactNumber: '9999999999', products: [], status: 'RTO Delivered', customerAddress: { address1: 'Test Road', city: 'Delhi', province: 'Delhi', zip: '110001' } };
+const source = { _id: 'shiptrack:19017263939894', orderName: '#MA100', customerName: 'RTO Customer', contactNumber: '9999999999', agentName: 'Sales Expert', products: [], status: 'RTO Delivered', customerAddress: { address1: 'Test Road', city: 'Delhi', province: 'Delhi', zip: '110001' } };
 const history = { _id: 'MA100', status: 'completed', originalOrder: { orderName: '#MA100', customerName: 'RTO Customer', amount: 1475, products: [] }, replacementOrder: { id: 2, name: '#MA101', amount: 1, paymentMode: 'COD' }, createdBy: { name: 'Ops Agent' } };
+const trustedIdentity = { customerId: '700', customerName: source.customerName, contactNumber: source.contactNumber };
 
 beforeEach(() => {
   jest.clearAllMocks();
   window.matchMedia = jest.fn().mockImplementation((query) => ({ matches: false, media: query, onchange: null, addListener: jest.fn(), removeListener: jest.fn(), addEventListener: jest.fn(), removeEventListener: jest.fn(), dispatchEvent: jest.fn() }));
-  axios.get.mockResolvedValue({ data: [] });
+  axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? trustedIdentity : [] }));
   sessionStorage.setItem('user', JSON.stringify({ fullName: 'Ops Agent' }));
 });
 afterEach(cleanup);
@@ -44,7 +51,7 @@ function checkoutStore() {
   return configureStore({ reducer: { cart: cartReducer }, preloadedState: { cart: {
     ...initial,
     cart: [{ product: { id: 1, title: 'Test Product' }, variant: { id: 123, title: '1 Bottle', price: '1475' }, quantity: 1 }],
-    appliedDiscount: 1474, paymentMethod: 'COD', phoneNumber: '9999999999', addressConfirmed: true,
+    appliedDiscount: 1474, paymentMethod: 'COD', phoneNumber: '9999999999', customerName: 'RTO Customer', addressConfirmed: true,
     confirmedAddress: { fullName: 'RTO Customer', address1: 'Test Road', address2: '', city: 'Delhi', state: 'Delhi', pincode: '110001', country: 'India' },
   } } });
 }
@@ -52,27 +59,79 @@ function checkoutStore() {
 for (const repunch of [true, false]) {
   test(`${repunch ? 'repunch' : 'normal'} checkout uses its intended endpoint with the existing discount`, async () => {
     const onOrderCreated = jest.fn();
-    axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer') ? { id: 700 } : [] }));
+    axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? trustedIdentity : [] }));
     axios.post.mockResolvedValue({ data: { order: { id: 2, name: '#MA101' } } });
     render(<Provider store={checkoutStore()}><CartDrawer closeDrawer={() => {}} {...(repunch ? { repunchSource: source, onOrderCreated } : {})} /></Provider>);
     fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
     expect(screen.getByLabelText('Future date order').disabled).toBe(repunch);
     expect(screen.getByRole('button', { name: 'Create 7-day link' }).disabled).toBe(repunch);
+    await waitFor(() => expect(screen.queryByLabelText('Customer ID')?.value).toBe(repunch ? '700' : undefined));
     fireEvent.click(screen.getByRole('button', { name: repunch ? 'Repunch Order' : 'Create Order' }));
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
     expect(axios.post.mock.calls[0][0]).toContain(repunch ? `/api/repunch-orders/${source._id}` : '/api/shopify/create-order');
-    expect(axios.post.mock.calls[0][1].customerId).toBe(repunch ? 700 : '');
+    expect(axios.post.mock.calls[0][1].customerId).toBe(repunch ? '700' : '');
     expect(axios.post.mock.calls[0][1]).toMatchObject({ appliedDiscount: 1474, orderTotal: 1, paymentMode: 'COD', cartItems: [{ variantId: 123, quantity: 1 }] });
     await waitFor(() => expect(onOrderCreated).toHaveBeenCalledTimes(repunch ? 1 : 0));
   });
 }
 
+test('repunch checkout replaces a stale RTO identity with the current trusted identity', async () => {
+  const currentIdentity = { customerId: '701', customerName: 'Current Customer', contactNumber: '8888888888' };
+  const store = checkoutStore();
+  axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? currentIdentity : [] }));
+  axios.post.mockResolvedValue({ data: { order: { id: 3, name: '#MA102' } } });
+
+  render(<Provider store={store}><CartDrawer repunchSource={source} closeDrawer={() => {}} /></Provider>);
+  fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
+
+  await waitFor(() => expect(screen.getByLabelText('Customer ID').value).toBe('701'));
+  expect(screen.getByLabelText('Enter Mobile Number').value).toBe('8888888888');
+  expect(screen.getByLabelText('Customer Name').value).toBe('Current Customer');
+  expect(screen.queryByText('Customer changed. Create a new 7-day link before sharing.')).toBeNull();
+  expect(store.getState().cart.confirmedAddress).toMatchObject({ fullName: 'Current Customer', phone: '8888888888' });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Repunch Order' }));
+  await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+  expect(axios.post.mock.calls[0][1]).toMatchObject({
+    customerId: '701',
+    shippingAddress: { firstName: 'Current', lastName: 'Customer', phone: '8888888888' },
+    billingAddress: { firstName: 'Current', lastName: 'Customer', phone: '8888888888' },
+  });
+});
+
+test('normal checkout still warns when customer details invalidate a 7-day link', async () => {
+  render(<Provider store={checkoutStore()}><CartDrawer closeDrawer={() => {}} /></Provider>);
+  fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
+  fireEvent.change(screen.getByLabelText('Enter Mobile Number'), { target: { value: '8888888888' } });
+  await screen.findByText('Customer changed. Create a new 7-day link before sharing.');
+});
+
+test('repunch checkout preserves every word in a multi-word customer name', async () => {
+  const multiWordIdentity = { customerId: '702', customerName: 'Mary Jane Watson', contactNumber: '8888888888' };
+  const store = checkoutStore();
+  axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? multiWordIdentity : [] }));
+  axios.post.mockResolvedValue({ data: { order: { id: 4, name: '#MA103' } } });
+
+  render(<Provider store={store}><CartDrawer repunchSource={source} closeDrawer={() => {}} /></Provider>);
+  fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
+  await waitFor(() => expect(screen.getByLabelText('Customer Name').value).toBe('Mary Jane Watson'));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Repunch Order' }));
+  await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+  expect(axios.post.mock.calls[0][1]).toMatchObject({
+    shippingAddress: { firstName: 'Mary', lastName: 'Jane Watson' },
+    billingAddress: { firstName: 'Mary', lastName: 'Jane Watson' },
+  });
+});
+
 test('uncertain checkout shows the error and prevents a second submission', async () => {
   const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
-  axios.post.mockRejectedValue({ response: { status: 409, data: { message: 'Check Shopify before retrying.' } } });
+  axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? trustedIdentity : [] }));
+  axios.post.mockRejectedValue({ response: { status: 409, data: { message: 'Check Shopify before retrying.', orderOutcomeUncertain: true } } });
   try {
     render(<Provider store={checkoutStore()}><CartDrawer repunchSource={source} closeDrawer={() => {}} /></Provider>);
     fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
+    await waitFor(() => expect(screen.getByLabelText('Customer ID').value).toBe('700'));
     fireEvent.click(screen.getByRole('button', { name: 'Repunch Order' }));
     await screen.findByText('Check Shopify before retrying.');
     expect(screen.getByRole('button', { name: 'Repunch Order' }).disabled).toBe(true);
@@ -81,10 +140,28 @@ test('uncertain checkout shows the error and prevents a second submission', asyn
   } finally { errorLog.mockRestore(); }
 });
 
+test('pre-creation identity failure shows the error without locking retry', async () => {
+  const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
+  axios.post.mockRejectedValue({ response: { status: 503, data: { message: 'Shopify is temporarily throttling customer verification. Please wait and retry.', orderOutcomeUncertain: false, retryable: true } } });
+  try {
+    render(<Provider store={checkoutStore()}><CartDrawer repunchSource={source} closeDrawer={() => {}} /></Provider>);
+    fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
+    await waitFor(() => expect(screen.getByLabelText('Customer ID').value).toBe('700'));
+    fireEvent.click(screen.getByRole('button', { name: 'Repunch Order' }));
+    await screen.findByText('Shopify is temporarily throttling customer verification. Please wait and retry.');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Repunch Order' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Repunch Order' }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2));
+  } finally { errorLog.mockRestore(); }
+});
+
 test('RTO and repunched tabs show source/replacement links and prevent duplicate actions', async () => {
   axios.get.mockImplementation((_url, config) => Promise.resolve({ data: { total: 1, data: config?.params?.tab === 'repunched' ? [history] : [{ ...source, repunch: { status: 'completed', replacementOrder: history.replacementOrder } }] } }));
   render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><RepunchOrdersPage /></MemoryRouter>);
   await screen.findByText('#MA100');
+  expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy();
+  expect(screen.queryByText(/Tracking source:/i)).toBeNull();
+  expect(screen.getByText('Sales Expert')).toBeTruthy();
   expect(screen.getByText('Repunched as #MA101')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Repunch Order' }).disabled).toBe(true);
   expect(axios.get.mock.calls[0][1].params.dateFrom).toBe('');
@@ -98,7 +175,7 @@ test('RTO and repunched tabs show source/replacement links and prevent duplicate
 test('prefill uses current sellable catalog prices and flags missing original variants', async () => {
   const store = createRepunchStore(source);
   const product = { id: 8, title: 'Current Product', variants: [{ id: 123, title: '1 Bottle', price: '1500', inventory_quantity: 10 }] };
-  axios.get.mockResolvedValue({ data: [product] });
+  axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? trustedIdentity : [product] }));
   render(<Provider store={store}><CartDrawer repunchSource={{ ...source, products: [{ variant_id: 123, title: 'Current Product', quantity: 2, price: 1000 }, { variant_id: 999, title: 'Unavailable Product', quantity: 1 }] }} closeDrawer={() => {}} /></Provider>);
   await screen.findByText(/Unavailable products were not added: Unavailable Product/);
   expect(store.getState().cart.cart).toHaveLength(1);
@@ -113,4 +190,88 @@ test('a failed list load is visible and can be retried', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await screen.findByText('#MA100');
   expect(screen.getByRole('button', { name: 'Repunch Order' }).disabled).toBe(false);
+});
+
+for (const repunch of [true, false]) {
+  test(`${repunch ? 'repunch' : 'normal'} customer fields apply the intended editing restrictions`, async () => {
+    const store = createRepunchStore(source);
+    store.dispatch(addToCart({ product: { id: 1, title: 'Test Product' }, variant: { id: 123, title: '1 Bottle', price: '1475' }, quantity: 1 }));
+    render(<Provider store={store}><CartDrawer closeDrawer={() => {}} {...(repunch ? { repunchSource: source } : {})} /></Provider>);
+    fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
+    for (const label of ['Enter Mobile Number', 'Full Name', 'Phone']) {
+      expect(screen.getByLabelText(label).readOnly).toBe(repunch);
+    }
+    expect(screen.getByRole('button', { name: 'Check' }).disabled).toBe(repunch);
+    expect(screen.queryByLabelText('Customer Name')?.value).toBe(repunch ? source.customerName : undefined);
+    fireEvent.change(screen.getByLabelText('Full Name'), { target: { value: 'Different Customer' } });
+    fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '8888888888' } });
+    expect(store.getState().cart.newAddress.fullName).toBe(repunch ? source.customerName : 'Different Customer');
+    expect(store.getState().cart.newAddress.phone).toBe(repunch ? source.contactNumber : '8888888888');
+    fireEvent.click(screen.getByRole('button', { name: 'Reset checkout' }));
+    expect(store.getState().cart.phoneNumber).toBe(repunch ? source.contactNumber : '');
+    expect(store.getState().cart.customerName).toBe(repunch ? source.customerName : '');
+    expect(store.getState().cart.newAddress.fullName).toBe(repunch ? source.customerName : 'Different Customer');
+    await waitFor(() => expect(axios.get).toHaveBeenCalled());
+  });
+}
+
+test('customer lookup failure is visible, retryable, and restores the verified customer state', async () => {
+  const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const store = checkoutStore();
+  const savedAddress = {
+    id: 77,
+    fullName: 'Saved Customer',
+    phone: '9999999999',
+    address1: 'Saved Road',
+    address2: 'Block A',
+    city: 'Delhi',
+    state: 'Delhi',
+    country: 'India',
+    pincode: '110001',
+  };
+  store.dispatch(setCustomerId('verified-customer'));
+  store.dispatch(setCustomerName('Saved Customer'));
+  store.dispatch(setAddresses([savedAddress]));
+  let customerChecks = 0;
+  axios.get.mockImplementation((url) => {
+    if (url.includes('/api/shopify/products')) return Promise.resolve({ data: [] });
+    if (url.includes('/api/shopify/customer-orders')) {
+      return Promise.resolve({
+        data: {
+          addresses: [{ ...savedAddress, id: 88, address1: 'Partially loaded road' }],
+          lastPaymentMethod: 'COD',
+        },
+      });
+    }
+    if (url.includes('/api/shopify/customer?phone=')) {
+      customerChecks += 1;
+      if (customerChecks === 1) {
+        return Promise.reject({
+          response: { data: { message: 'Shopify phone-owner verification failed.' } },
+        });
+      }
+      return Promise.resolve({
+        data: { id: 'verified-customer', first_name: 'Saved', last_name: 'Customer' },
+      });
+    }
+    return Promise.resolve({ data: [] });
+  });
+
+  try {
+    render(<Provider store={store}><CartDrawer closeDrawer={() => {}} /></Provider>);
+    fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Check$/i }));
+
+    await screen.findByText(/Shopify phone-owner verification failed.*Please retry/i);
+    expect(store.getState().cart.customerId).toBe('verified-customer');
+    expect(store.getState().cart.customerName).toBe('Saved Customer');
+    expect(store.getState().cart.addresses).toEqual([savedAddress]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(customerChecks).toBe(2));
+    await waitFor(() => expect(screen.queryByText(/phone-owner verification failed/i)).toBeNull());
+    expect(store.getState().cart.customerId).toBe('verified-customer');
+  } finally {
+    errorLog.mockRestore();
+  }
 });
