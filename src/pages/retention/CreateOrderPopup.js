@@ -3,7 +3,7 @@ import {
  Dialog, DialogTitle, DialogContent, DialogActions, Button,
  Typography, Box, CircularProgress, Avatar, Checkbox,
  TextField, IconButton, Divider, FormControlLabel, Radio, RadioGroup,
- Paper, Collapse, Chip
+ Paper, Collapse, Chip, MenuItem
 } from "@mui/material";
 import ShoppingCartIcon from '@mui/icons-material/ShoppingCart';
 import OrderDetailsPopup from "../../ShopifyOrders/OrderDetailsPopup";
@@ -20,6 +20,7 @@ import SendIcon from "@mui/icons-material/Send";
 import axios from "axios";
 import { withSellableInventory } from "../../utils/productInventory";
 import getOrderLinkUtm from "../../utils/orderLinkUtm";
+import { DEFAULT_ORDER_DOSAGE, ORDER_DOSAGE_OPTIONS } from "../../utils/orderDosage";
 
 
 const normalizePhone = (phone) => {
@@ -61,6 +62,7 @@ const CreateOrderPopup = ({ open, onClose, prefillCustomer = {}, onOrderCreated 
  const [paymentLink, setPaymentLink] = useState("");
  const [transactionId, setTransactionId] = useState("");
  const [partialPaidAmount, setPartialPaidAmount] = useState("");
+ const [dosageOrdered, setDosageOrdered] = useState(DEFAULT_ORDER_DOSAGE);
  const [generatingPaymentLink, setGeneratingPaymentLink] = useState(false);
  const [copyStatus, setCopyStatus] = useState("");
  const [orderLinkUrl, setOrderLinkUrl] = useState("");
@@ -77,6 +79,7 @@ const CreateOrderPopup = ({ open, onClose, prefillCustomer = {}, onOrderCreated 
    if (open) {
      setOrderLinkUrl("");
      setOrderLinkId("");
+     setDosageOrdered(DEFAULT_ORDER_DOSAGE);
    }
  }, [open]);
 
@@ -95,6 +98,7 @@ const CreateOrderPopup = ({ open, onClose, prefillCustomer = {}, onOrderCreated 
    setTransactionId("");
    setPartialPaidAmount("");
    setPaymentMethod("COD");
+   setDosageOrdered(DEFAULT_ORDER_DOSAGE);
    setLastPaymentMethod("");
    setOrderLinkUrl("");
    setOrderLinkId("");
@@ -215,6 +219,7 @@ const CreateOrderPopup = ({ open, onClose, prefillCustomer = {}, onOrderCreated 
  const linkInputsFingerprint = JSON.stringify({
    paymentMethod,
    partialPaidAmount,
+   dosageOrdered,
    discount,
    discountType,
    shippingCharge,
@@ -338,6 +343,7 @@ const CreateOrderPopup = ({ open, onClose, prefillCustomer = {}, onOrderCreated 
        discountType,
        discountValue: Number(discount || 0),
        paymentMode: paymentMethod,
+       dosageOrdered,
        partialPayment: paymentMethod === "COD"
          ? { type: "percentage", value: 10 }
          : { type: "amount", value: numericPartialPaidAmount },
@@ -945,6 +951,20 @@ const CreateOrderPopup = ({ open, onClose, prefillCustomer = {}, onOrderCreated 
              <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
                Let the customer review the cart and complete the order from a secure 7-day link.
              </Typography>
+             <TextField
+               select
+               fullWidth
+               size="small"
+               label="Dosage Ordered"
+               value={dosageOrdered}
+               onChange={(event) => setDosageOrdered(event.target.value)}
+               helperText="Saved to Retention Sales when this link is completed."
+               sx={{ mb: 1.5 }}
+             >
+               {ORDER_DOSAGE_OPTIONS.map((option) => (
+                 <MenuItem key={option} value={option}>{option}</MenuItem>
+               ))}
+             </TextField>
              <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
                <Button
                  variant="contained"
