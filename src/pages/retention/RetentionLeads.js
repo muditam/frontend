@@ -20,6 +20,7 @@ import {
   Menu,
   TableCell,
   CircularProgress,
+  Alert,
   Button,
   FormControl,
   InputLabel,
@@ -337,6 +338,7 @@ const RetentionLeads = () => {
 
   const [shipmentStatusMap, setShipmentStatusMap] = useState({});
   const [shipmentStatusesLoading, setShipmentStatusesLoading] = useState(false);
+  const [shipmentStatusesError, setShipmentStatusesError] = useState("");
   const shipmentStatusRequestRef = useRef(0);
 
   const [orderPopupOpen, setOrderPopupOpen] = useState(false);
@@ -658,11 +660,13 @@ const RetentionLeads = () => {
 
     if (!orderRefs.length) {
       setShipmentStatusMap({});
+      setShipmentStatusesError("");
       setShipmentStatusesLoading(false);
       return;
     }
 
     setShipmentStatusesLoading(true);
+    setShipmentStatusesError("");
     try {
       const response = await api.post("/api/shopify/orders/shipment-statuses", {
         sourceOrderIds: orderRefs.map((order) => order.sourceOrderId),
@@ -670,13 +674,26 @@ const RetentionLeads = () => {
       const statusesByShopifyId = response.data?.statuses || {};
       const statusMap = {};
       for (const order of orderRefs) {
-        statusMap[order.orderName] = statusesByShopifyId[order.sourceOrderId]?.status || "N/A";
+        const status = statusesByShopifyId[order.sourceOrderId]?.status;
+        if (status) statusMap[order.orderName] = status;
+        else if (!response.data?.error) statusMap[order.orderName] = "N/A";
       }
-      if (shipmentStatusRequestRef.current === requestId) setShipmentStatusMap(statusMap);
+      if (shipmentStatusRequestRef.current === requestId) {
+        setShipmentStatusMap(statusMap);
+        if (response.data?.error) {
+          const messages = {
+            not_configured: "ShipTrack connection is not configured. Shipment status could not be verified.",
+            unauthorized: "ShipTrack rejected the connection. Shipment status could not be verified.",
+            unavailable: "ShipTrack is unavailable right now. Shipment status could not be verified.",
+          };
+          setShipmentStatusesError(messages[response.data.error] || "ShipTrack shipment status could not be verified.");
+        }
+      }
     } catch (error) {
       console.error("Failed to fetch shipment statuses from ShipTrack", error.response?.data || error.message);
       if (shipmentStatusRequestRef.current === requestId) {
-        setShipmentStatusMap(Object.fromEntries(orderRefs.map((order) => [order.orderName, "N/A"])));
+        setShipmentStatusMap({});
+        setShipmentStatusesError("ShipTrack shipment status could not be loaded. Retry to try again.");
       }
     } finally {
       if (shipmentStatusRequestRef.current === requestId) setShipmentStatusesLoading(false);
@@ -3020,6 +3037,28 @@ You can mark Lost only after 60 days.`);
                       </Box>
                     ) : (
                       <>
+                        {shipmentStatusesError && (
+                          <Alert
+                            severity="warning"
+                            sx={{ mb: 2 }}
+                            action={
+                              <Button
+                                color="inherit"
+                                size="small"
+                                disabled={shipmentStatusesLoading}
+                                onClick={() => {
+                                  const phone = leads[selectedLeadIndex]?.contactNumber;
+                                  const orders = shopifyDatesMap[phone]?.orders || [];
+                                  void fetchShiptrackStatuses(orders);
+                                }}
+                              >
+                                {shipmentStatusesLoading ? "Retrying…" : "Retry"}
+                              </Button>
+                            }
+                          >
+                            {shipmentStatusesError}
+                          </Alert>
+                        )}
 
                         <Box
                           sx={{
@@ -3066,7 +3105,9 @@ You can mark Lost only after 60 days.`);
                             ? shipmentStatusMap[cleanOrderId]
                             : shipmentStatusesLoading
                               ? "Loading..."
-                              : "N/A";
+                              : shipmentStatusesError
+                                ? "Unavailable"
+                                : "N/A";
 
                           const handleNoteChange = (val) => {
                             setNoteInputs((prev) => {
