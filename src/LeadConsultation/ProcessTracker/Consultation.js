@@ -15,6 +15,8 @@ import {
   Tooltip,
 } from "@mui/material";
 import axios from "axios";
+import useLiveCallForm from './useLiveCallForm';
+import CallAutofillStatus from './CallAutofillStatus';
 
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
 
@@ -171,25 +173,30 @@ const Consultation = ({ customerId }) => {
   });
 
   const [selectedProducts, setSelectedProducts] = useState([]);
+  const callForm = useLiveCallForm({ api, customerId, section: 'consultation', onData: saved => {
+    setFormData(prev => ({ ...prev, ...saved }));
+    if (saved.checklist) setCallChecklist(saved.checklist);
+    if (saved.selectedProducts) setSelectedProducts(saved.selectedProducts);
+  } });
 
   const handleChange = (e) => {
     const { name, value } = e.target;
     const updated = { ...formData, [name]: value };
     setFormData(updated);
-    autoSaveConsultation(updated, callChecklist, selectedProducts);
+    autoSaveConsultation(updated, callChecklist, selectedProducts, name);
   };
 
   const handleMultiSelectChange = (field, newValue) => {
     const updated = { ...formData, [field]: newValue };
     setFormData(updated);
-    autoSaveConsultation(updated, callChecklist, selectedProducts);
+    autoSaveConsultation(updated, callChecklist, selectedProducts, field);
   };
 
   const handleCheckboxChange = (e) => {
     const { name, checked } = e.target;
     const updatedChecklist = { ...callChecklist, [name]: checked };
     setCallChecklist(updatedChecklist);
-    autoSaveConsultation(formData, updatedChecklist, selectedProducts);
+    autoSaveConsultation(formData, updatedChecklist, selectedProducts, 'checklist');
   };
 
   const handleProductClick = (product) => {
@@ -198,61 +205,19 @@ const Consultation = ({ customerId }) => {
       : [...selectedProducts, product];
 
     setSelectedProducts(updatedProducts);
-    autoSaveConsultation(formData, callChecklist, updatedProducts);
+    autoSaveConsultation(formData, callChecklist, updatedProducts, 'selectedProducts');
   };
-
-  useEffect(() => {
-    if (!customerId) return;
-
-    api
-      .get("/api/consultation-details", {
-        params: { customerId },
-      })
-      .then((response) => {
-        if (response.data && response.data.length > 0) {
-          const savedConsultation = response.data[0].consultation;
-          if (savedConsultation) {
-            setFormData((prev) => ({
-              ...prev,
-              ...savedConsultation,
-            }));
-
-            if (savedConsultation.checklist) {
-              setCallChecklist(savedConsultation.checklist);
-            }
-
-            if (savedConsultation.selectedProducts) {
-              setSelectedProducts(savedConsultation.selectedProducts);
-            }
-          }
-        }
-      })
-      .catch((error) =>
-        console.error(
-          "Error fetching consultation details:",
-          error?.response?.data || error.message
-        )
-      );
-  }, [customerId]);
 
   const autoSaveConsultation = (
     updatedData,
     updatedChecklist,
-    updatedProducts
+    updatedProducts,
+    changedField
   ) => {
     if (!customerId) return;
 
-    const payload = {
-      customerId,
-      consultation: {
-        ...updatedData,
-        checklist: updatedChecklist,
-        selectedProducts: updatedProducts,
-      },
-    };
-
-    api
-      .post("/api/consultation-details", payload)
+    const value = changedField === 'checklist' ? updatedChecklist : changedField === 'selectedProducts' ? updatedProducts : updatedData[changedField];
+    callForm.save({ [changedField]: value })
       .catch((err) =>
         console.error(
           "Error auto-saving consultation:",
@@ -264,6 +229,7 @@ const Consultation = ({ customerId }) => {
   return (
     <Box sx={{ display: "flex", height: "100%" }}>
       <Box sx={{ width: "80%", p: 2 }}>
+        <CallAutofillStatus provenance={callForm.provenance} saveError={callForm.saveError} onConfirm={field => callForm.save({ [field.field.split('.')[1]]: field.value }).catch(() => {})} />
         <Grid container spacing={2}>
           <Grid item xs={4}>
             <Autocomplete

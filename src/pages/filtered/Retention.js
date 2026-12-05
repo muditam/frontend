@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Box,
   Typography,
@@ -11,25 +11,35 @@ import {
   TableRow,
   TablePagination,
   CircularProgress,
+  Alert,
+  Button,
 } from "@mui/material";
 import axios from "axios";
 import { useParams } from "react-router-dom";
 
 
-const RetentionData = () => {
-  const { filterType } = useParams();
+const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
+const FOLLOWUP_FILTERS = {
+  "No Followup Set": "notset",
+  "Followup Missed": "missed",
+  "Followup Today": "today",
+  "Followup Tomorrow": "tomorrow",
+  "Followup Later": "later",
+};
+
+const RetentionDataView = ({ filterType }) => {
   const [leads, setLeads] = useState([]);
   const [sales, setSales] = useState([]);
   const [loading, setLoading] = useState(true);
   const [rowsPerPage, setRowsPerPage] = useState(10);
   const [currentPage, setCurrentPage] = useState(0);
-
-
-  const user = JSON.parse(sessionStorage.getItem("user"));
-  const todayDate = new Date().toISOString().split("T")[0];
-  const tomorrowDate = new Date(Date.now() + 24 * 60 * 60 * 1000)
-    .toISOString()
-    .split("T")[0];
+  const [total, setTotal] = useState(0);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const user = useMemo(() => {
+    try { return JSON.parse(sessionStorage.getItem("user")); }
+    catch { return null; }
+  }, []);
 
 
   const handlePageChange = (event, newPage) => {
@@ -51,106 +61,65 @@ const RetentionData = () => {
   const data = salesData ? sales : leads;
 
 
-  const paginatedData = data.slice(
+  const paginatedData = salesData ? data.slice(
     currentPage * rowsPerPage,
     currentPage * rowsPerPage + rowsPerPage
-  );
-
-
-  const applyFilter = (data, filterType, user) => {
-    // if (!filterType || !user) return data;
-
-
-    const filters = {
-      "Active Customers": (lead) =>
-        lead.healthExpertAssigned === user.fullName &&
-        (!lead.retentionStatus || lead.retentionStatus === "Active"),
-
-
-      "Lost Customers": (lead) =>
-        lead.healthExpertAssigned === user.fullName &&
-        lead.retentionStatus === "Lost",
-
-
-      "Sales Done": (sale) => sale.orderCreatedBy === user.fullName,
-
-
-      "No Followup Set": (lead) =>
-        lead.healthExpertAssigned?.toLowerCase() ===
-          user.fullName?.toLowerCase() &&
-        (!lead.rtNextFollowupDate || lead.rtNextFollowupDate.trim() === ""),
-
-
-      "Followup Today": (lead) =>
-        lead.healthExpertAssigned?.toLowerCase() ===
-          user.fullName?.toLowerCase() && lead.rtNextFollowupDate === todayDate,
-
-
-      "Followup Tomorrow": (lead) =>
-        lead.healthExpertAssigned?.toLowerCase() ===
-          user.fullName?.toLowerCase() &&
-        lead.rtNextFollowupDate === tomorrowDate,
-
-
-      "Followup Missed": (lead) =>
-        lead.healthExpertAssigned?.toLowerCase() ===
-          user.fullName?.toLowerCase() &&
-        lead.rtNextFollowupDate &&
-        lead.rtNextFollowupDate < todayDate,
-
-
-      "Followup Later": (lead) =>
-        lead.healthExpertAssigned?.toLowerCase() ===
-          user.fullName?.toLowerCase() &&
-        lead.rtNextFollowupDate > tomorrowDate,
-    };
-
-
-    const filteredData = data.filter(filters[filterType] || (() => true));
-
-
-    console.log("Filtered Data: ", filteredData);
-
-
-    return filteredData;
-  };
+  ) : data;
+  const requestPage = salesData ? 0 : currentPage;
+  const requestLimit = salesData ? undefined : rowsPerPage;
 
 
   useEffect(() => {
-    if (!user) {
+    if (!user?.fullName || !user?.email) {
+      setError("Your session is unavailable. Please sign in again.");
       setLoading(false);
       return;
     }
-
-
+    const controller = new AbortController();
+    let active = true;
+    setLoading(true);
+    setError("");
+    setLeads([]);
+    setSales([]);
     const fetchData = async () => {
       try {
-        const [leadsResponse, salesResponse] = await Promise.all([
-          axios.get(
-            "https://muditamleads-14f32a10d7f7.herokuapp.com/api/leads/retentions",
-            {
-              params: { limit: 0, fullName: user.fullName, email: user.email },
-            }
-          ),
-          axios.get(
-            "https://muditamleads-14f32a10d7f7.herokuapp.com/api/retention-sales",
-            {
-              params: { orderCreatedBy: user.fullName },
-            }
-          ),
-        ]);
-
-
-        setLeads(applyFilter(leadsResponse.data || [], filterType, user));
-        setSales(applyFilter(salesResponse.data || [], filterType, user));
-        setLoading(false);
+        const followupCategory = FOLLOWUP_FILTERS[filterType];
+        const response = await axios.get(`${API_BASE}${salesData ? "/api/retention-sales" : "/api/leads/retentions"}`, {
+          withCredentials: true,
+          timeout: 20000,
+          signal: controller.signal,
+          params: salesData ? { orderCreatedBy: user.fullName } : {
+            fullName: user.fullName, email: user.email,
+            page: requestPage + 1, limit: requestLimit,
+            retentionStatus: followupCategory || filterType === "Active Customers" ? "Active"
+              : filterType === "Lost Customers" ? "Lost" : "All",
+            ...(followupCategory ? { followupCategory } : {}),
+          },
+        });
+        if (!active) return;
+        if (salesData) {
+          if (!Array.isArray(response.data)) throw new Error("Invalid sales response");
+          setSales(filterType === "Sales Done"
+            ? response.data.filter(sale => sale.orderCreatedBy === user.fullName) : response.data);
+        } else {
+          const { items, total: count } = response.data || {};
+          if (!Array.isArray(items) || !Number.isSafeInteger(count) || count < 0) throw new Error("Invalid leads response");
+          const lastPage = Math.max(0, Math.ceil(count / requestLimit) - 1);
+          setTotal(count);
+          if (requestPage > lastPage) { setCurrentPage(lastPage); return; }
+          setLeads(items);
+        }
       } catch (error) {
-        console.error("Error fetching data:", error);
-        setLoading(true);
+        if (active && !controller.signal.aborted) {
+          setError(error.response?.data?.message || "Could not load customer details. Please retry.");
+        }
+      } finally {
+        if (active) setLoading(false);
       }
     };
     fetchData();
-  }, []);
+    return () => { active = false; controller.abort(); };
+  }, [user, filterType, salesData, requestPage, requestLimit, retry]);
 
 
   if (loading) {
@@ -161,6 +130,14 @@ const RetentionData = () => {
     );
   }
 
+  if (error) {
+    return <Box sx={{ p: 3 }}>
+      <Alert severity="error">{error}</Alert>
+      {user?.fullName && user?.email
+        ? <Button onClick={() => setRetry(value => value + 1)}>Retry</Button>
+        : <Button href="/login">Sign in</Button>}
+    </Box>;
+  }
 
   return (
     <Box
@@ -272,7 +249,7 @@ const RetentionData = () => {
         <TablePagination
           rowsPerPageOptions={[10, 25, 50, 100]}
           component="div"
-          count={data.length}
+          count={salesData ? data.length : total}
           rowsPerPage={rowsPerPage}
           page={currentPage}
           onPageChange={handlePageChange}
@@ -283,6 +260,11 @@ const RetentionData = () => {
   );
 };
 
+// Reset pagination immediately on navigation to a different dashboard card.
+const RetentionData = () => {
+  const { filterType } = useParams();
+  return <RetentionDataView key={filterType} filterType={filterType} />;
+};
 
 export default RetentionData;
 
