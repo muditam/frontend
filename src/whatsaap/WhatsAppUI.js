@@ -3460,12 +3460,14 @@ export default function WhatsAppUI() {
                               <span>
                                 <IconButton
                                   size="small"
-                                  disabled={favoriteSaving}
+                                  aria-disabled={favoriteSaving}
+                                  aria-busy={favoriteSaving}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     toggleFavourite(chat.phone);
                                   }}
-                                  sx={{ p: 0.25, color: fav ? "#f59e0b" : "#98a2b3" }}
+                                  sx={{ p: 0.25, color: fav ? "#f59e0b" : "#98a2b3",
+                                    ...(favoriteSaving ? { cursor: "wait", opacity: 0.6 } : {}) }}
                                 >
                                   {fav ? <StarIcon sx={{ fontSize: 16 }} /> : <StarBorderIcon sx={{ fontSize: 16 }} />}
                                 </IconButton>
@@ -3974,7 +3976,8 @@ export default function WhatsAppUI() {
                 <Tooltip title={activeIsFavourite ? "Remove favourite" : "Mark favourite"}>
                   <span>
                     <IconButton
-                      disabled={favoriteSaving}
+                      aria-disabled={favoriteSaving}
+                      aria-busy={favoriteSaving}
                       onClick={() => toggleFavourite(activeChat?.phone || activeP10)}
                       sx={{
                         width: 34,
@@ -3982,6 +3985,7 @@ export default function WhatsAppUI() {
                         bgcolor: "#fff",
                         border: `1px solid ${LIGHT.border}`,
                         color: activeIsFavourite ? "#f59e0b" : LIGHT.subtext,
+                        ...(favoriteSaving ? { cursor: "wait", opacity: 0.6 } : {}),
                         "&:hover": {
                           bgcolor: "#f8fafc",
                           color: activeIsFavourite ? "#d97706" : LIGHT.text,
