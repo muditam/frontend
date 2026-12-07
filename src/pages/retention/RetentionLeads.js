@@ -30,6 +30,7 @@ import Details from "./Details";
 import RetentionFollowUp from "./RetentionFollowUp";
 import CreateOrderPopup from "./CreateOrderPopup";
 import OrderLinkManager from "./OrderLinkManager";
+import CustomerRecordings from "./CustomerRecordings";
 import CohortDataCustomer from "./CohortDataCustomer";
 
 import Dialog from "@mui/material/Dialog";
@@ -3383,6 +3384,7 @@ You can mark Lost only after 60 days.`);
                     </IconButton>
                   </Tooltip>
                   <OrderLinkManager lead={leads[selectedLeadIndex]} />
+                  <CustomerRecordings key={leads[selectedLeadIndex]?._id || leads[selectedLeadIndex]?.contactNumber} lead={leads[selectedLeadIndex]} />
                   <Tooltip title="History">
                     <IconButton
                       size="small"
