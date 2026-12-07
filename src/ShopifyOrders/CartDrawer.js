@@ -652,9 +652,10 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
       setShowCreateCustomerPopup(false);
       setCustomerCountryCodeFix(null);
 
+      let fetchedAddresses = [];
       if (ordersResult.status === "fulfilled") {
         const ordersRes = ordersResult.value;
-        let fetchedAddresses = Array.isArray(ordersRes.data.addresses)
+        fetchedAddresses = Array.isArray(ordersRes.data.addresses)
           ? ordersRes.data.addresses.filter(isUsableShippingAddress)
           : [];
         if (["COD", "Prepaid", "Partial Paid"].includes(ordersRes.data.lastPaymentMethod)) {
