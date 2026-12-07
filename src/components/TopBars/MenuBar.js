@@ -617,6 +617,9 @@ const MenuBar = ({ toggleDrawer }) => {
           {user && can("healthExpert") && (
             <NavItem to="/health-expert" icon={<PersonIcon />} label="Health Expert" />
           )}
+          {user && can("healthExpertLeads") && (
+            <NavItem to="/health-expert-leads" icon={<FactCheckIcon />} label="Health Expert Leads" />
+          )}
           {user && can("retentionAgentMenu") && (
             <DropdownGroup id="retentionAgent" icon={<PersonIcon />} label="Retention Expert">
               {can("retentionLeads") && <SubItem to="/retention/leads" label="Retention Leads" />}

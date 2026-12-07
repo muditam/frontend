@@ -24,6 +24,14 @@ const customerStatus = (lead = {}) => {
   if (value === 'no call' || value === 'nocall') return 'No Call';
   return 'Active';
 };
+export const customerListTone = (lead = {}) => {
+  if (lead.healthExpertCoachPurchase?.confirmedAt) return 'coach-purchased';
+  const calls = Array.isArray(lead.healthExpertOutreach?.calls) ? lead.healthExpertOutreach.calls : [];
+  const outcome = String(
+    lead.healthExpertOutreach?.current?.outcome || calls[calls.length - 1]?.outcome || ''
+  ).trim().toLowerCase().replace(/[\s_–—-]+/g, ' ');
+  return outcome.includes('not interested') ? 'not-interested' : '';
+};
 const customerStage = (lead = {}) => {
   if (lead.workspaceMilestones?.dietAssessmentCompleted) return 'Dietitian · Diet plan';
   if (lead.workspaceMilestones?.clinicalDecision === 'Approved') return 'Sales · Supplement sale';
@@ -201,11 +209,13 @@ export default function HealthExpert() {
         </div></div>
         <div className="he-filters" aria-label="Follow-up date">{['Today', 'Tomorrow', 'Not Set', 'Later', 'Missed'].map((value) => <button key={value} aria-pressed={followup === value} className={followup === value ? 'selected' : ''} onClick={() => setFollowup((current) => current === value ? '' : value)}>{value} ({Number(result.followupCounts?.[value] || 0).toLocaleString('en-IN')})</button>)}</div>
         <div className="he-customers" ref={listRef} aria-busy={loading}>
-          {result.items.map((item) => <button key={item._id} className={`he-customer ${item._id === selectedId ? 'selected' : ''}`} onClick={() => { setSelectedId(item._id); setTab(tabs[0]); }} aria-pressed={item._id === selectedId}>
+          {result.items.map((item) => {
+            const listTone = customerListTone(item);
+            return <button key={item._id} className={`he-customer${listTone ? ` he-customer-${listTone}` : ''}${item._id === selectedId ? ' selected' : ''}`} onClick={() => { setSelectedId(item._id); setTab(tabs[0]); }} aria-pressed={item._id === selectedId}>
             <span className="he-avatar">{initials(item.name)}</span>
             <span className="he-customer-info"><b>{item.name || 'Unnamed customer'}</b><small>{customerStage(item)}</small></span>
             <span className={`he-customer-status he-status-${customerStatus(item).toLowerCase().replace(' ', '-')}`}>{customerStatus(item)}</span>
-          </button>)}
+          </button>})}
           {!loading && !error && !result.items.length && <p className="he-empty">No customers match this view.</p>}
           <div ref={sentinelRef} className="he-scroll-status">
             {loading && <span role="status">Loading customers…</span>}

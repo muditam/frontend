@@ -21,6 +21,7 @@ import AddCircleOutline from "@mui/icons-material/AddCircleOutline";
 import LockOutlined from "@mui/icons-material/LockOutlined";
 import EditOutlined from "@mui/icons-material/EditOutlined";
 import axios from "axios";
+import PatientAnalysisPanel from "../../LeadConsultation/PatientAnalysisPanel";
 
 
 const pillInputSx = {
@@ -69,7 +70,7 @@ const pillSelectSx = {
 };
 
 
-const RetentionFollowUp = ({ contactNumber }) => {
+const RetentionFollowUp = ({ contactNumber, leadId }) => {
  const createEmptyFollowup = () => ({
    key: Date.now() + Math.random(),
    date: "",
@@ -180,6 +181,13 @@ const RetentionFollowUp = ({ contactNumber }) => {
 
 
        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+         {leadId && (
+           <PatientAnalysisPanel
+             customerId={leadId}
+             patientId={`lead:${leadId}`}
+             inline
+           />
+         )}
          <Chip
            size="small"
            variant="outlined"
@@ -478,6 +486,5 @@ const RetentionFollowUp = ({ contactNumber }) => {
 
 
 export default RetentionFollowUp;
-
 
 

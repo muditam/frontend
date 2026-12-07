@@ -181,7 +181,14 @@ export default function FutureOrdersPage() {
       await fetchRows();
     } catch (err) {
       console.error("Failed to place future order", err);
-      setError(err?.response?.data?.message || "Failed to place future order.");
+      const response = err?.response?.data;
+      const detail = typeof response?.error === "string" ? response.error : "";
+      const message = String(response?.message || "").trim();
+      setError(
+        (message && message !== "Failed to place future order." ? message : detail) ||
+          message ||
+          "Failed to place future order."
+      );
     } finally {
       setPlacingId("");
     }
