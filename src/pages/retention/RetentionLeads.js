@@ -3241,7 +3241,10 @@ You can mark Lost only after 60 days.`);
 
               <Details contactNumber={leads[selectedLeadIndex]?.contactNumber} onDetailsUpdate={updateLeadDetails} activeConditions={selectedConditions} />
 
-              <RetentionFollowUp contactNumber={leads[selectedLeadIndex]?.contactNumber} />
+              <RetentionFollowUp
+                contactNumber={leads[selectedLeadIndex]?.contactNumber}
+                leadId={leads[selectedLeadIndex]?._id}
+              />
 
               <CohortDataCustomer contactNumber={leads[selectedLeadIndex]?.contactNumber} />
 
