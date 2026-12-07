@@ -38,16 +38,16 @@ export function briefHighlights(brief) {
   };
   for (const fact of Array.isArray(brief.glance) ? brief.glance : []) {
     // Order/shipment details still belong in source history, as before.
-    if (!/^order\b/i.test(String(fact?.source || "").trim())) add(fact);
+    if (!/^(order\b|language$)/i.test(String(fact?.source || "").trim()) && !/^Speak\s/i.test(String(fact?.text || ""))) add(fact);
   }
   const stage = typeof brief.stage === "string" ? brief.stage.trim() : "";
-  const language = typeof brief.language === "string" ? brief.language.trim() : "";
   if (stage) add({ text: `Stage: ${stage}`, source: "Saved brief" });
-  if (language) add({ text: `Speak ${language}`, source: "Language" });
+  if (brief.contextHighlight?.text) add(brief.contextHighlight);
+  else if (brief.when) add({ text: brief.when, source: 'Timing' });
   const decision = DECISION_META[brief.decision];
   if (decision) add({ text: decision.band, source: "Call plan" });
   if (!stage) add({ text: "Stage not recorded", source: "Missing detail" });
-  if (!language) add({ text: "Language not recorded", source: "Missing detail" });
+  add({ text: 'Patient context not recorded', source: 'Missing detail' });
   if (!decision) add({ text: "Call plan not recorded", source: "Missing detail" });
   return cards;
 }
@@ -55,13 +55,19 @@ export function briefHighlights(brief) {
 export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDetails, missingDetailsOpen = false }) {
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(null);
-  const [saved, setSaved] = useState(null);
+  const [localSaved, setLocalSaved] = useState(null);
   const [error, setError] = useState("");
 
   if (!brief) return null;
   const meta = DECISION_META[brief.decision] || DECISION_META.CALL_NOW;
   const showScript = brief.decision !== "DO_NOT_CALL" && brief.confidence !== "low";
   const callFacts = briefHighlights(brief);
+  const key = `${brief.patientId || brief.patient?.name}:${brief.version}`;
+  const recorded = brief.savedOutcome;
+  const sameDate = (a, b) => String(a || '').slice(0, 10) === String(b || '').slice(0, 10);
+  const recordedIndex = recorded ? (brief.afterCall || []).findIndex(a => a.label === recorded.label && a.leadStatus === recorded.leadStatus && sameDate(a.followUpOn, recorded.followUpOn)) : -1;
+  const saved = recordedIndex >= 0 ? recordedIndex : localSaved?.key === key ? localSaved.index : null;
+  const warning = String(brief.scenarioDont || brief.dont || '').replace(/^(?:\s*don['’]?t\s*:\s*)+/i, '').trim();
   const patientAge = getPatientAge(brief.patient);
 
   const copyOpener = async () => {
@@ -78,7 +84,7 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
     setError("");
     try {
       await onLog(outcome);
-      setSaved(index);
+      setLocalSaved({ key, index });
     } catch (e) {
       setError(e?.message || "Could not save. Try again.");
     } finally {
@@ -113,6 +119,7 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
             )}
           </div>
         </div>
+        {brief.scenario?.title && <div className="cb-scenario"><strong>{brief.scenario.title}</strong><span>{brief.scenario.reason}</span></div>}
         {brief.goal?.trim() && <p className="cb-goal"><small>Goal</small>{brief.goal.trim()}</p>}
         {brief.goal?.trim() && brief.lines?.nextStep?.text?.trim() && (
           <dl className="cb-lines"><div className="cb-line"><dt>Next step</dt><dd>{brief.lines.nextStep.text.trim()}</dd></div></dl>
@@ -152,11 +159,23 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
               <button type="button" className="cb-btn" onClick={copyOpener}>{copied ? "Copied" : "Copy"}</button>
             </div>
           )}
+          {brief.scenario && brief.agentActions?.length > 0 && (
+            <ol className="cb-agent-actions" aria-label="Actions for this call">
+              {brief.agentActions.slice(0, 4).map((item, index) => {
+                const text = typeof item.action === 'string' ? item.action.trim() : '';
+                const split = text.indexOf(' ');
+                return <li key={item.id || index}><span className="cb-action-number" aria-hidden="true">{index + 1}</span><p>{split > 0 ? <><strong>{text.slice(0, split)}</strong>{text.slice(split)}</> : text}</p></li>;
+              })}
+            </ol>
+          )}
+          {brief.scenarioFocus?.text && !brief.offer && (
+            <div className="cb-offer cb-scenario-focus"><span>{brief.scenarioFocus.label || 'Focus'}</span><b>{brief.scenarioFocus.text}</b></div>
+          )}
           {brief.offer && (
             <div className="cb-offer">
               <span>Offer</span>
               <b>{brief.offer.product} {brief.offer.pack}</b>
-              <span>{brief.offer.basis === "last_order" ? "same as last order" : "as advised in consultation"} · no extra discount</span>
+              <span>{brief.offer.basis === "last_order" ? "same as last order" : "as advised in consultation"}{!brief.scenario ? ' · no extra discount' : ''}</span>
             </div>
           )}
           {brief.ifTheySay?.length > 0 && (
@@ -170,7 +189,7 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
               ))}
             </div>
           )}
-          {brief.dont && <div className="cb-dont">{brief.dont}</div>}
+          {warning && <div className="cb-dont"><strong>Don't: </strong>{warning}</div>}
         </section>
       )}
 

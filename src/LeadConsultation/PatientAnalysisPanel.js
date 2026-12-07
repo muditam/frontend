@@ -478,7 +478,9 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
   const saveOutcome = async (outcome) => {
     setError("");
     try {
-      await api.post(`/api/call-briefs/${encodeURIComponent(patientId)}/outcome`, { ...outcome, briefVersion: brief?.version });
+      const { data } = await api.post(`/api/call-briefs/${encodeURIComponent(patientId)}/outcome`, { ...outcome, briefVersion: brief?.version });
+      setBrief(current => current && current.version === brief?.version ? { ...current, savedOutcome: data.outcome } : current);
+      return data.outcome;
     } catch (requestError) {
       const message = requestError?.response?.data?.message || "Unable to save outcome";
       setError(message);
