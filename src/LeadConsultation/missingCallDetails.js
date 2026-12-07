@@ -49,3 +49,13 @@ export function getMissingCallDetails(details) {
     fields.filter(([key]) => !hasValue(details?.[section]?.[key])).map(([, label]) => label),
   ]));
 }
+
+export function getPatientAge(patient) {
+  const directAge = Number(patient?.age);
+  if (Number.isInteger(directAge) && directAge > 0 && directAge <= 120) return directAge;
+
+  const meta = typeof patient?.meta === "string" ? patient.meta : "";
+  const match = meta.match(/^\s*(\d{1,3})(?:\s*(?:years?|yrs?)(?:\s+old)?|\s*y\/?o)?(?=\s*(?:[·,|]|$))/i);
+  const metaAge = Number(match?.[1]);
+  return Number.isInteger(metaAge) && metaAge > 0 && metaAge <= 120 ? metaAge : null;
+}

@@ -1,4 +1,4 @@
-import { getMissingCallDetails } from "./missingCallDetails";
+import { getMissingCallDetails, getPatientAge } from "./missingCallDetails";
 
 test("lists only unfilled patient details across both forms", () => {
   const missing = getMissingCallDetails({
@@ -13,4 +13,11 @@ test("lists only unfilled patient details across both forms", () => {
   expect(missing.consultation).toContain("Symptoms");
   expect(missing.consultation).toContain("Products Recommended");
   expect(missing.presales).not.toContain("Lead Status");
+});
+
+test("uses only a real patient age and ignores missing placeholders", () => {
+  expect(getPatientAge({ age: 42 })).toBe(42);
+  expect(getPatientAge({ meta: "37 · Delhi" })).toBe(37);
+  expect(getPatientAge({ meta: "0, zero" })).toBeNull();
+  expect(getPatientAge({ meta: "Delhi" })).toBeNull();
 });
