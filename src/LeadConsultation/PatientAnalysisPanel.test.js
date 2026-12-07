@@ -242,6 +242,50 @@ test("keeps both refresh actions disabled when saved outputs have no new activit
   expect(screen.getByRole("button", { name: /refresh source history/i }).disabled).toBe(true);
 });
 
+test("opening the panel generates missing outputs once when the pipeline is ready", async () => {
+  axios.get.mockImplementation(async url => ({ data: {
+    pipelineStatus: { status: "ready", pendingCount: 0 },
+    ...(url.includes("call-briefs") ? { brief: null } : { analysis: null }),
+  } }));
+  axios.post.mockResolvedValue({ data: { status: "unchanged" } });
+  render(<PatientAnalysisPanel customerId="123" />);
+
+  await openPanel();
+  await act(async () => { jest.advanceTimersByTime(0); });
+  expect(axios.post.mock.calls.map(([url]) => url).sort()).toEqual([
+    "/api/call-briefs/customer%3A123/refresh",
+    "/api/v1/patients/customer%3A123/analysis",
+  ]);
+
+  fireEvent.click(screen.getByRole("button", { name: /^close$/i }));
+  await openPanel();
+  await act(async () => { jest.advanceTimersByTime(0); });
+  expect(axios.post).toHaveBeenCalledTimes(2);
+});
+
+test("opening a retryable fallback refreshes it once but a valid brief stays read-only", async () => {
+  let retryRecommended = true;
+  axios.get.mockImplementation(async url => ({ data: {
+    pipelineStatus: { status: "ready", pendingCount: 0 },
+    ...(url.includes("call-briefs")
+      ? { brief: { version: 4, retryRecommended, fallbackReason: retryRecommended ? "model_unavailable" : null } }
+      : { analysis: { version: 2, summary: {} } }),
+  } }));
+  axios.post.mockResolvedValue({ data: { status: "unchanged" } });
+  render(<PatientAnalysisPanel customerId="123" />);
+
+  await openPanel();
+  await act(async () => { jest.advanceTimersByTime(0); });
+  expect(axios.post).toHaveBeenCalledTimes(1);
+  expect(axios.post.mock.calls[0][0]).toBe("/api/call-briefs/customer%3A123/refresh");
+
+  fireEvent.click(screen.getByRole("button", { name: /^close$/i }));
+  retryRecommended = false;
+  await openPanel();
+  await act(async () => { jest.advanceTimersByTime(0); });
+  expect(axios.post).toHaveBeenCalledTimes(1);
+});
+
 test("manual request deferred by a newly arrived call exits loading without a job ID error", async () => {
   axios.get.mockResolvedValue({ data: { brief: null, analysis: null } });
   axios.post.mockResolvedValue({ data: { status: "waiting_for_transcript", pipelineStatus: { status: "retrying", pendingCount: 1 } } });

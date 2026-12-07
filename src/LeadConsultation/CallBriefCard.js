@@ -24,8 +24,8 @@ const timeOf = (iso) => {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 };
 
-// Saved briefs can contain fewer than three supported facts. Fill the remaining slots with
-// existing brief metadata (or explicit missing details), without regenerating or inventing facts.
+// Highlights are evidence, not another copy of the profile/header. It is better to show one useful
+// recent fact than fill three slots with language, stage, call plan or generic placeholders.
 export function briefHighlights(brief) {
   const cards = [];
   const seen = new Set();
@@ -36,19 +36,21 @@ export function briefHighlights(brief) {
     seen.add(key);
     cards.push({ ...card, text });
   };
+  const scenarioReason = String(brief.scenario?.reason || "").trim();
+  const genericScenarioReason = /^patient context matches\s*:/i.test(scenarioReason)
+    || scenarioReason.toLowerCase() === String(brief.when || "").trim().toLowerCase()
+    || scenarioReason.toLowerCase() === String(brief.reason || "").trim().toLowerCase();
+  if (scenarioReason && !genericScenarioReason) add({ text: scenarioReason, source: "Recent history" });
   for (const fact of Array.isArray(brief.glance) ? brief.glance : []) {
-    // Order/shipment details still belong in source history, as before.
-    if (!/^(order\b|language$)/i.test(String(fact?.source || "").trim()) && !/^Speak\s/i.test(String(fact?.text || ""))) add(fact);
+    const source = String(fact?.source || "").trim();
+    const text = String(fact?.text || "").trim();
+    const duplicatesHeader = /^(?:language|saved brief|call plan|timing|missing detail)$/i.test(source)
+      || /^(?:speak\s+|stage\s*:|call (?:now|later|back)$|do not call$|whatsapp only$)/i.test(text)
+      || text.toLowerCase() === String(brief.language || "").trim().toLowerCase()
+      || text.toLowerCase() === String(brief.stage || "").trim().toLowerCase()
+      || text.toLowerCase() === String(brief.when || "").trim().toLowerCase();
+    if (!duplicatesHeader) add(fact);
   }
-  const stage = typeof brief.stage === "string" ? brief.stage.trim() : "";
-  if (stage) add({ text: `Stage: ${stage}`, source: "Saved brief" });
-  if (brief.contextHighlight?.text) add(brief.contextHighlight);
-  else if (brief.when) add({ text: brief.when, source: 'Timing' });
-  const decision = DECISION_META[brief.decision];
-  if (decision) add({ text: decision.band, source: "Call plan" });
-  if (!stage) add({ text: "Stage not recorded", source: "Missing detail" });
-  add({ text: 'Patient context not recorded', source: 'Missing detail' });
-  if (!decision) add({ text: "Call plan not recorded", source: "Missing detail" });
   return cards;
 }
 
@@ -119,19 +121,16 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
             )}
           </div>
         </div>
-        {brief.scenario?.title && <div className="cb-scenario"><strong>{brief.scenario.title}</strong><span>{brief.scenario.reason}</span></div>}
         {brief.goal?.trim() && <p className="cb-goal"><small>Goal</small>{brief.goal.trim()}</p>}
         {brief.goal?.trim() && brief.lines?.nextStep?.text?.trim() && (
           <dl className="cb-lines"><div className="cb-line"><dt>Next step</dt><dd>{brief.lines.nextStep.text.trim()}</dd></div></dl>
         )}
-        <div className="cb-glance" aria-label="Call brief highlights">
-          {callFacts.map((fact, index) => (
-            <div className="cb-fact" key={index}>
-              <strong>{fact.text}</strong>
-              <small>{fact.source}{fact.date ? ` · ${shortDate(fact.date)}` : ""}</small>
-            </div>
-          ))}
-        </div>
+        {callFacts.length > 0 && <div className="cb-glance" aria-label="Call brief highlights">
+          {callFacts.map((fact, index) => <div className="cb-fact" key={index}>
+            <strong>{fact.text}</strong>
+            <small>{fact.source}{fact.date ? ` · ${shortDate(fact.date)}` : ""}</small>
+          </div>)}
+        </div>}
         {!brief.goal?.trim() && <dl className="cb-lines">
           {[
             ["situation", "Situation"],
@@ -161,7 +160,7 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
           )}
           {brief.scenario && brief.agentActions?.length > 0 && (
             <ol className="cb-agent-actions" aria-label="Actions for this call">
-              {brief.agentActions.slice(0, 4).map((item, index) => {
+              {brief.agentActions.slice(0, 3).map((item, index) => {
                 const text = typeof item.action === 'string' ? item.action.trim() : '';
                 const split = text.indexOf(' ');
                 return <li key={item.id || index}><span className="cb-action-number" aria-hidden="true">{index + 1}</span><p>{split > 0 ? <><strong>{text.slice(0, split)}</strong>{text.slice(split)}</> : text}</p></li>;
@@ -197,7 +196,7 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
         <section className="cb-zone">
           <div className="cb-zone-label">After the call · tap one</div>
           <div className="cb-after">
-            {brief.afterCall.map((a, i) => (
+            {brief.afterCall.slice(0, 3).map((a, i) => (
               <button
                 type="button"
                 key={i}
