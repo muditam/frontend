@@ -1,4 +1,4 @@
-import { getMissingCallDetails, getPatientAge } from "./missingCallDetails";
+import { getMissingCallDetails, getPatientAge, leadToCallDetails } from "./missingCallDetails";
 
 test("lists only unfilled patient details across both forms", () => {
   const missing = getMissingCallDetails({
@@ -47,4 +47,17 @@ test("checks all consultation records instead of only the first record", () => {
 
   expect(missing.presales).not.toContain("Gender");
   expect(missing.consultation).not.toContain("Family History of Diabetes");
+});
+
+test("recognizes clinical values saved in retention lead history", () => {
+  const leadHistory = leadToCallDetails({
+    details: { hba1c: 8, fastingSugar: 132, currentMedications: ["Metformin"] },
+    followUps: [{ currentSugar: { pp: "176" } }],
+  });
+  const missing = getMissingCallDetails([{}, leadHistory]);
+
+  expect(missing.presales).not.toContain("HbA1c (%)");
+  expect(missing.presales).not.toContain("Fasting Sugar Levels");
+  expect(missing.presales).not.toContain("PP Sugar Levels");
+  expect(missing.consultation).not.toContain("Current Medications");
 });

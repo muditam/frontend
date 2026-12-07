@@ -86,6 +86,21 @@ test("opens a simple missing-details list from saved Presales and Consultation v
   expect(axios.get).toHaveBeenCalledWith("/api/consultation-details", expect.objectContaining({ params: { customerId: "123" } }));
 });
 
+test("does not mark HbA1c missing when it is saved in lead history", async () => {
+  axios.get.mockImplementation(async url => {
+    if (url === "/api/consultation-details") return { data: [{ presales: {}, consultation: {} }] };
+    if (url === "/api/leads/123") return { data: { details: { hba1c: 8 } } };
+    return { data: { brief: { version: 1, patient: { name: "Milin Dusane" }, language: "English" }, analysis: null } };
+  });
+  render(<PatientAnalysisPanel customerId="123" patientId="lead:123" />);
+  await openPanel();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /view missing details/i })); });
+
+  const details = within(screen.getByRole("region", { name: /missing patient details/i }));
+  expect(details.queryByText("HbA1c (%)")).toBeNull();
+  expect(axios.get).toHaveBeenCalledWith("/api/leads/123", expect.objectContaining({ signal: expect.anything() }));
+});
+
 test("source history accepts raw state and reloads saved analysis on completion", async () => {
   let reads = 0;
   axios.get.mockImplementation(async url => {
