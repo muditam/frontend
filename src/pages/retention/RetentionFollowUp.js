@@ -15,11 +15,17 @@ import {
  FormControl,
  InputLabel,
  Select,
+ Dialog,
+ DialogTitle,
+ DialogContent,
+ CircularProgress,
 } from "@mui/material";
 import Delete from "@mui/icons-material/Delete";
 import AddCircleOutline from "@mui/icons-material/AddCircleOutline";
 import LockOutlined from "@mui/icons-material/LockOutlined";
 import EditOutlined from "@mui/icons-material/EditOutlined";
+import UploadFileOutlined from "@mui/icons-material/UploadFileOutlined";
+import VisibilityOutlined from "@mui/icons-material/VisibilityOutlined";
 import axios from "axios";
 import PatientAnalysisPanel from "../../LeadConsultation/PatientAnalysisPanel";
 
@@ -71,6 +77,7 @@ const pillSelectSx = {
 
 
 const RetentionFollowUp = ({ contactNumber, leadId }) => {
+ const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
  const createEmptyFollowup = () => ({
    key: Date.now() + Math.random(),
    date: "",
@@ -81,25 +88,63 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
    hba1cValue: "",
    drop: "",
    note: "",
+   reports: [],
  });
 
 
  const [followups, setFollowups] = useState([createEmptyFollowup()]);
  const [saving, setSaving] = useState(false);
+ const [uploadingIndex, setUploadingIndex] = useState(null);
+ const [reportViewer, setReportViewer] = useState(null);
 
 
  const saveToDB = async (newFollowups) => {
    try {
      setSaving(true);
      const cleanFollowups = newFollowups.map(({ key, ...rest }) => rest);
-     await axios.post(
-       "https://muditamleads-14f32a10d7f7.herokuapp.com/api/details/save-followups",
-       { contactNumber, followUps: cleanFollowups }
-     );
+     await axios.post(`${API_BASE}/api/details/save-followups`,
+       { contactNumber, followUps: cleanFollowups }, { withCredentials: true });
+     return true;
    } catch (err) {
      console.error("Error saving followups", err);
+     return false;
    } finally {
      setSaving(false);
+   }
+ };
+
+ const handleReportUpload = async (index, file) => {
+   if (!file || !contactNumber || uploadingIndex !== null) return;
+   const allowedTypes = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
+   if (!allowedTypes.has(file.type) || file.size > 15 * 1024 * 1024) {
+     window.alert("Choose a PDF or image report up to 15 MB.");
+     return;
+   }
+   setUploadingIndex(index);
+   try {
+     const prefix = `retention-followups/${String(contactNumber).replace(/[^0-9a-zA-Z_-]/g, "_")}`;
+     const { data } = await axios.post(`${API_BASE}/api/upload-report-to-wasabi/url`, {
+       fileName: file.name,
+       contentType: file.type,
+       prefix,
+     }, { withCredentials: true });
+     await axios.put(data.uploadUrl, file, {
+       headers: { "Content-Type": data.contentType || file.type, "x-amz-acl": "public-read" },
+       withCredentials: false,
+     });
+     if (!data?.url) throw new Error("Wasabi did not return the report URL.");
+     const updated = followups.map((item, itemIndex) => itemIndex === index
+       ? { ...item, reports: [...(Array.isArray(item.reports) ? item.reports : []), {
+           url: data.url, key: data.key || "", name: file.name, uploadedAt: new Date().toISOString(),
+         }] }
+       : item);
+     setFollowups(updated);
+     if (!(await saveToDB(updated))) throw new Error("The report uploaded, but its record could not be saved. Retry saving the follow-up.");
+   } catch (err) {
+     console.error("Retention follow-up report upload failed", err);
+     window.alert(err?.response?.data?.message || err?.message || "Report upload failed.");
+   } finally {
+     setUploadingIndex(null);
    }
  };
 
@@ -286,6 +331,39 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
 
 
              <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 1 }}>
+               <input
+                 id={`retention-followup-report-${index}`}
+                 type="file"
+                 accept=".pdf,.jpg,.jpeg,.png,.webp"
+                 hidden
+                 disabled={!isLatest || uploadingIndex !== null}
+                 onChange={(event) => {
+                   const file = event.target.files?.[0];
+                   handleReportUpload(index, file);
+                   event.target.value = "";
+                 }}
+               />
+               <Button
+                 component="label"
+                 htmlFor={`retention-followup-report-${index}`}
+                 size="small"
+                 variant="outlined"
+                 disabled={!isLatest || uploadingIndex !== null}
+                 startIcon={uploadingIndex === index ? <CircularProgress size={15} /> : <UploadFileOutlined />}
+                 sx={{ whiteSpace: "nowrap", textTransform: "none" }}
+               >
+                 {uploadingIndex === index ? "Uploading…" : "Upload report"}
+               </Button>
+               <Button
+                 size="small"
+                 variant="outlined"
+                 disabled={!Array.isArray(fup.reports) || fup.reports.length === 0}
+                 startIcon={<VisibilityOutlined />}
+                 onClick={() => setReportViewer(fup.reports || [])}
+                 sx={{ whiteSpace: "nowrap", textTransform: "none" }}
+               >
+                 View report{fup.reports?.length === 1 ? "" : "s"}
+               </Button>
                {!isOldest && isLatest && (
                  <Tooltip title="Delete latest follow-up">
                    <IconButton
@@ -480,6 +558,19 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
          </Paper>
        );
      })}
+     <Dialog open={Boolean(reportViewer)} onClose={() => setReportViewer(null)} fullWidth maxWidth="sm">
+       <DialogTitle>Retention follow-up reports</DialogTitle>
+       <DialogContent dividers>
+         {(reportViewer || []).map((report, reportIndex) => (
+           <Box key={report.key || report.url || reportIndex} sx={{ py: 1, display: "flex", justifyContent: "space-between", gap: 2 }}>
+             <Typography>{report.name || `Report ${reportIndex + 1}`}</Typography>
+             <Button size="small" component="a" href={report.url} target="_blank" rel="noopener noreferrer">
+               View
+             </Button>
+           </Box>
+         ))}
+       </DialogContent>
+     </Dialog>
    </Box>
  );
 };
