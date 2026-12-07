@@ -249,6 +249,9 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
   }, []);
   const controllers = useRef(new Set());
   const running = useRef({});
+  // Automatic generation is only allowed as a direct result of opening the panel. Keep
+  // attempted output keys for this mounted panel so repeated opens cannot submit the same job.
+  const automaticAttempts = useRef(new Set());
   const patientId = explicitPatientId || (customerId ? `customer:${customerId}` : "");
   const detailsRecordId = customerId || patientId.split(":").slice(1).join(":");
   const currentPatient = useRef(patientId);
@@ -371,9 +374,34 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
       const requestError = analysisResult.reason;
       setError(requestError?.response?.data?.message || "Source history is unavailable");
     }
+
+    // Opening Patient call brief is the only automatic trigger. A current saved result is
+    // read-only; generate only a missing output or refresh a stale/retryable brief.
+    const triggerIfNeeded = (kind, saved, shouldRefresh = false) => {
+      const status = pipelineRef.current[kind]?.status;
+      if (status !== "ready" || (saved && !shouldRefresh)) return;
+      const identity = saved
+        ? `${saved.version || saved.generatedAt || "saved"}:${saved.fallbackReason || "new-activity"}`
+        : "missing";
+      const attemptKey = `${patientId}:${kind}:${identity}`;
+      if (automaticAttempts.current.has(attemptKey)) return;
+      automaticAttempts.current.add(attemptKey);
+      void runGeneration(kind, saved);
+    };
+
+    if (analysisResult.status === "fulfilled") {
+      triggerIfNeeded("analysis", analysisResult.value);
+    }
+    if (briefResult.status === "fulfilled") {
+      const savedBrief = briefResult.value;
+      triggerIfNeeded("brief", savedBrief,
+        savedBrief?.retryRecommended === true
+        || savedBrief?.hasNewActivity === true
+        || savedBrief?.needsRefresh === true);
+    }
   };
 
-  const runGeneration = async (kind) => {
+  async function runGeneration(kind, previousOverride) {
     if (running.current[kind]) return;
     const controller = new AbortController();
     const { signal } = controller;
@@ -382,7 +410,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
     const isBrief = kind === "brief";
     const setBusy = isBrief ? setBriefLoading : setLoading;
     const load = isBrief ? loadBrief : loadCurrent;
-    const previous = isBrief ? brief : analysis;
+    const previous = previousOverride === undefined ? (isBrief ? brief : analysis) : previousOverride;
     const base = isBrief ? `/api/call-briefs/${encodeURIComponent(patientId)}`
       : `/api/v1/patients/${encodeURIComponent(patientId)}/analysis`;
     const existingJobId = pendingJob(jobs[kind]) ? jobs[kind].jobId : null;
@@ -449,7 +477,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
         setBusy(false);
       }
     }
-  };
+  }
 
 
   // Saved outputs stay visible. Read-only checks never start generation and stop on close,
@@ -492,7 +520,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
   const waitingForTranscript = states.some(value => value?.pendingCount > 0);
   const retryingTranscript = states.some(value => value?.status === "retrying");
   const updatingOutputs = !waitingForTranscript && states.some(value => value?.status === "updating");
-  const briefHasNewActivity = !brief || brief.hasNewActivity === true || brief.needsRefresh === true || pipeline.brief?.status === "updating";
+  const briefHasNewActivity = !brief || brief.retryRecommended === true || brief.hasNewActivity === true || brief.needsRefresh === true || pipeline.brief?.status === "updating";
   const analysisHasNewActivity = !analysis || pipeline.analysis?.status === "updating";
   const missingDetailItems = missingDetails
     ? [
