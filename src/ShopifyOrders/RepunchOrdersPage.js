@@ -19,10 +19,17 @@ const time = (value) => value ? new Date(value).toLocaleString("en-IN", { timeZo
 const productsLabel = (items = []) => items.map((item) => `${item.title} × ${item.quantity}`).join(", ");
 const blocked = (status) => ["creating", "completed", "review_required"].includes(status);
 const stateLabel = (status) => ({ creating: "Verification pending", completed: "Repunched", review_required: "Needs verification", failed: "Failed — retry available" }[status] || "Not repunched");
+const currentUser = () => {
+  try { return JSON.parse(sessionStorage.getItem("user") || "{}"); }
+  catch (_) { return {}; }
+};
+const isOperationsUser = (user) => String(user?.role || "").trim().toLowerCase().replace(/[\s_-]+/g, " ") === "operations";
 
 export default function RepunchOrdersPage() {
   const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState("rto");
+  const [viewer] = useState(currentUser);
+  const operations = isOperationsUser(viewer);
+  const [tab, setTab] = useState(() => operations ? "rto" : "mine");
   const [filters, setFilters] = useState({ search: searchParams.get("search") || "", dateFrom: "", dateTo: "", dateField: "order" });
   const [query, setQuery] = useState(filters);
   const [page, setPage] = useState(0);
@@ -65,6 +72,7 @@ export default function RepunchOrdersPage() {
   const updateFilter = (key) => (event) => setFilters((value) => ({ ...value, [key]: event.target.value }));
   const closeCheckout = () => { if (!busy) setSource(null); };
   const history = tab === "repunched";
+  const personal = tab === "mine";
   return (
     <Box sx={{ p: { xs: 2, md: 3 }, bgcolor: "#f8fafc", minHeight: "calc(100vh - 64px)" }}>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
@@ -76,7 +84,8 @@ export default function RepunchOrdersPage() {
       {notice && <Alert severity="success" onClose={() => setNotice("")} sx={{ mb: 2 }}>{notice}</Alert>}
       {error && <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" onClick={refresh}>Retry</Button>}>{error}</Alert>}
       <Tabs value={tab} onChange={(_, value) => { setTab(value); setPage(0); }} sx={{ mb: 2 }}>
-        <Tab value="rto" label="RTO Orders" />
+        {!operations && <Tab value="mine" label="Your Orders" />}
+        <Tab value="rto" label="All RTO Orders" />
         <Tab value="repunched" label="Repunched Orders" />
       </Tabs>
       <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
@@ -91,12 +100,12 @@ export default function RepunchOrdersPage() {
       {history && <Typography variant="body2" color="text.secondary" mb={2}>Shows orders linked through Repunch Order. Older manually placed replacements are not automatically linked. Pending checks are included to prevent duplicate orders.</Typography>}
       <Paper variant="outlined">
         <TableContainer>
-          <Table aria-label={history ? "Repunched orders" : "RTO orders"}>
+          <Table aria-label={history ? "Repunched orders" : personal ? "Your RTO orders" : "All RTO orders"}>
             <TableHead><TableRow>
               {(history ? ["Original RTO order", "Repunched order", "Customer / products", "Amount / payment", "Date", "Repunched by", "Status"] : ["RTO order / date", "Retention expert", "Customer / products", "Courier / AWB", "Amount", "Status / linked order", "Action"]).map((label) => <TableCell key={label} align="center" sx={{ fontWeight: 700, bgcolor: "#f1f5f9" }}>{label}</TableCell>)}
             </TableRow></TableHead>
             <TableBody>
-              {loading || rowsTab !== tab ? <TableRow><TableCell colSpan={7} align="center"><CircularProgress size={28} aria-label="Loading orders" /></TableCell></TableRow> : rows.length === 0 ? <TableRow><TableCell colSpan={7} align="center" sx={{ py: 6 }}>{error ? "Orders could not be loaded." : history ? "No repunched orders match these filters." : "No RTO orders match these filters."}</TableCell></TableRow> : rows.map((row) => history ? (
+              {loading || rowsTab !== tab ? <TableRow><TableCell colSpan={7} align="center"><CircularProgress size={28} aria-label="Loading orders" /></TableCell></TableRow> : rows.length === 0 ? <TableRow><TableCell colSpan={7} align="center" sx={{ py: 6 }}>{error ? "Orders could not be loaded." : history ? "No repunched orders match these filters." : personal ? "No RTO orders created by you match these filters." : "No RTO orders match these filters."}</TableCell></TableRow> : rows.map((row) => history ? (
                 <TableRow key={row._id}>
                   <TableCell align="center"><Typography fontWeight={700}>{row.originalOrder.orderName}</Typography><Typography variant="caption">{date(row.originalOrder.orderDate)} · {row.originalOrder.status}</Typography></TableCell>
                   <TableCell align="center"><Typography fontWeight={700}>{row.replacementOrder?.name || "Awaiting verification"}</Typography><Typography variant="caption">For {row.originalOrder.orderName}</Typography></TableCell>

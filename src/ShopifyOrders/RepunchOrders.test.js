@@ -24,7 +24,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   window.matchMedia = jest.fn().mockImplementation((query) => ({ matches: false, media: query, onchange: null, addListener: jest.fn(), removeListener: jest.fn(), addEventListener: jest.fn(), removeEventListener: jest.fn(), dispatchEvent: jest.fn() }));
   axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? trustedIdentity : [] }));
-  sessionStorage.setItem('user', JSON.stringify({ fullName: 'Ops Agent' }));
+  sessionStorage.setItem('user', JSON.stringify({ fullName: 'Ops Agent', role: 'Retention Agent' }));
 });
 afterEach(cleanup);
 
@@ -153,6 +153,9 @@ test('RTO and repunched tabs show source/replacement links and prevent duplicate
   axios.get.mockImplementation((_url, config) => Promise.resolve({ data: { total: 1, data: config?.params?.tab === 'repunched' ? [history] : [{ ...source, repunch: { status: 'completed', replacementOrder: history.replacementOrder } }] } }));
   render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><RepunchOrdersPage /></MemoryRouter>);
   await screen.findByText('#MA100');
+  expect(screen.getByRole('tab', { name: 'Your Orders' }).getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByRole('tab', { name: 'All RTO Orders' })).toBeTruthy();
+  expect(axios.get.mock.calls[0][1].params.tab).toBe('mine');
   expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy();
   expect(screen.queryByText(/Tracking source:/i)).toBeNull();
   expect(screen.getByText('RTO order / date').closest('th')).toHaveClass('MuiTableCell-alignCenter');
@@ -168,6 +171,17 @@ test('RTO and repunched tabs show source/replacement links and prevent duplicate
   expect(screen.getByText('For #MA100')).toBeTruthy();
   expect(screen.getByText('Ops Agent')).toBeTruthy();
   expect(screen.getByText('₹1.00')).toBeTruthy();
+});
+
+test('Operations users see all RTO orders without a personal-orders tab', async () => {
+  sessionStorage.setItem('user', JSON.stringify({ fullName: 'Operations User', role: 'Operations' }));
+  axios.get.mockResolvedValue({ data: { total: 1, data: [source] } });
+  render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><RepunchOrdersPage /></MemoryRouter>);
+  await screen.findByText('#MA100');
+  expect(screen.queryByRole('tab', { name: 'Your Orders' })).toBeNull();
+  expect(screen.getByRole('tab', { name: 'All RTO Orders' }).getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByRole('tab', { name: 'Repunched Orders' })).toBeTruthy();
+  expect(axios.get.mock.calls[0][1].params.tab).toBe('rto');
 });
 
 test('prefill uses current sellable catalog prices and flags missing original variants', async () => {
