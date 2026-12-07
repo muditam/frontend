@@ -1,9 +1,12 @@
 import React from "react";
-import { render, screen, fireEvent, act } from "@testing-library/react";
+import { render, screen, fireEvent, act, within } from "@testing-library/react";
 import axios from "axios";
 
 jest.mock("axios", () => ({ create: jest.fn(), get: jest.fn(), post: jest.fn() }));
-jest.mock("./CallBriefCard", () => () => <div>Saved brief loaded</div>);
+jest.mock("./CallBriefCard", () => ({ onViewMissingDetails, missingDetailsOpen }) => <div>
+  Saved brief loaded
+  <button type="button" onClick={onViewMissingDetails}>{missingDetailsOpen ? "Hide missing details" : "View missing details"}</button>
+</div>);
 axios.create.mockReturnValue(axios);
 process.env.REACT_APP_PATIENT_ANALYSIS_ENABLED = "true";
 const PatientAnalysisPanel = require("./PatientAnalysisPanel").default;
@@ -56,8 +59,32 @@ async function openPanel() {
 }
 async function startSource() {
   fireEvent.click(screen.getByText("View source history (optional)"));
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /refresh source history/i })); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /(refresh|prepare) source history/i })); });
 }
+
+test("opens a simple missing-details list from saved Presales and Consultation values", async () => {
+  axios.get.mockImplementation(async url => {
+    if (url === "/api/consultation-details") return { data: [{
+      presales: { fastingSugar: 150, gender: "Female" },
+      consultation: { symptoms: ["Fatigue"], selectedProducts: ["Karela Jamun Fizz"] },
+    }] };
+    return { data: { brief: { version: 1, patient: { name: "Test patient" }, language: "English" }, analysis: null } };
+  });
+  render(<PatientAnalysisPanel customerId="123" />);
+  await openPanel();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /view missing details/i })); });
+  const details = within(screen.getByRole("region", { name: /missing patient details/i }));
+  expect(details.getByText("HbA1c (%)")).toBeTruthy();
+  expect(details.getByText("Current Medications")).toBeTruthy();
+  expect(details.queryByText("Fasting Sugar Levels")).toBeNull();
+  expect(details.queryByText("Symptoms")).toBeNull();
+  const askedHba1c = details.getByRole("checkbox", { name: "Asked HbA1c (%)" });
+  expect(askedHba1c.checked).toBe(false);
+  fireEvent.click(askedHba1c);
+  expect(askedHba1c.checked).toBe(true);
+  expect(details.getByText("Asked during this call")).toBeTruthy();
+  expect(axios.get).toHaveBeenCalledWith("/api/consultation-details", expect.objectContaining({ params: { customerId: "123" } }));
+});
 
 test("source history accepts raw state and reloads saved analysis on completion", async () => {
   let reads = 0;
@@ -197,8 +224,22 @@ test("shows pending Zoom notice with saved content, then loads finished outputs 
   status = "ready";
   await act(async () => { jest.advanceTimersByTime(15000); });
   expect(screen.queryByText(/Zoom’s transcript is still processing/)).toBeNull();
-  expect(screen.getByRole("button", { name: /refresh call brief/i }).disabled).toBe(false);
+  expect(screen.getByRole("button", { name: /refresh call brief/i }).disabled).toBe(true);
   expect(axios.post).not.toHaveBeenCalled();
+});
+
+test("keeps both refresh actions disabled when saved outputs have no new activity", async () => {
+  axios.get.mockImplementation(async url => ({ data: {
+    pipelineStatus: { status: "ready", pendingCount: 0 },
+    ...(url.includes("call-briefs")
+      ? { brief: { version: 1, hasNewActivity: false, needsRefresh: false } }
+      : { analysis: { version: 1, summary: {} } }),
+  } }));
+  render(<PatientAnalysisPanel customerId="123" />);
+  await openPanel();
+  expect(screen.getByRole("button", { name: /refresh call brief/i }).disabled).toBe(true);
+  fireEvent.click(screen.getByText("View source history (optional)"));
+  expect(screen.getByRole("button", { name: /refresh source history/i }).disabled).toBe(true);
 });
 
 test("manual request deferred by a newly arrived call exits loading without a job ID error", async () => {

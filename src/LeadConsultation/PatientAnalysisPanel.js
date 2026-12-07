@@ -6,6 +6,7 @@ import {
   Alert,
   Box,
   Button,
+  Checkbox,
   Chip,
   CircularProgress,
   Dialog,
@@ -20,10 +21,12 @@ import {
   Typography,
 } from "@mui/material";
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
+import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import axios from "axios";
 import CallBriefCard from "./CallBriefCard";
 import ShipmentHistory from "./ShipmentHistory";
+import { getMissingCallDetails, getPatientAge } from "./missingCallDetails";
 
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
 const api = axios.create({ baseURL: API_BASE, withCredentials: true, timeout: 20000 });
@@ -223,7 +226,7 @@ function SummaryView({ analysis, pending = false }) {
   );
 }
 
-export default function PatientAnalysisPanel({ customerId }) {
+export default function PatientAnalysisPanel({ customerId, patientId: explicitPatientId, inline = false }) {
   const [open, setOpen] = useState(false);
   const [analysis, setAnalysis] = useState(null);
   const [jobs, setJobs] = useState({});
@@ -231,6 +234,12 @@ export default function PatientAnalysisPanel({ customerId }) {
   const [error, setError] = useState("");
   const [brief, setBrief] = useState(null);
   const [briefLoading, setBriefLoading] = useState(false);
+  const [missingDetailsOpen, setMissingDetailsOpen] = useState(false);
+  const [missingDetails, setMissingDetails] = useState(null);
+  const [missingDetailsLoading, setMissingDetailsLoading] = useState(false);
+  const [missingDetailsError, setMissingDetailsError] = useState("");
+  const [askedMissingDetails, setAskedMissingDetails] = useState({});
+  const missingDetailsController = useRef(null);
   const [pipeline, setPipeline] = useState({});
   const pipelineRef = useRef({});
   const [watchExpired, setWatchExpired] = useState(false);
@@ -240,7 +249,8 @@ export default function PatientAnalysisPanel({ customerId }) {
   }, []);
   const controllers = useRef(new Set());
   const running = useRef({});
-  const patientId = customerId ? `customer:${customerId}` : "";
+  const patientId = explicitPatientId || (customerId ? `customer:${customerId}` : "");
+  const detailsRecordId = customerId || patientId.split(":").slice(1).join(":");
   const currentPatient = useRef(patientId);
   currentPatient.current = patientId;
 
@@ -271,6 +281,13 @@ export default function PatientAnalysisPanel({ customerId }) {
   }, [patientId, receivePipeline]);
 
   useEffect(() => {
+    missingDetailsController.current?.abort();
+    missingDetailsController.current = null;
+    setMissingDetailsOpen(false);
+    setMissingDetails(null);
+    setMissingDetailsLoading(false);
+    setMissingDetailsError("");
+    setAskedMissingDetails({});
     stopPolling();
     setOpen(false);
     pipelineRef.current = {};
@@ -285,11 +302,53 @@ export default function PatientAnalysisPanel({ customerId }) {
   }, [patientId, stopPolling]);
 
   const handleClose = () => {
+    missingDetailsController.current?.abort();
+    missingDetailsController.current = null;
+    setMissingDetailsOpen(false);
+    setAskedMissingDetails({});
     stopPolling();
     setLoading(false);
     setBriefLoading(false);
     setJobs({});
     setOpen(false);
+  };
+
+  const closeMissingDetails = () => {
+    missingDetailsController.current?.abort();
+    missingDetailsController.current = null;
+    setMissingDetailsOpen(false);
+  };
+
+  const toggleAskedMissingDetail = (section, label) => {
+    const key = `${section}:${label}`;
+    setAskedMissingDetails(current => ({ ...current, [key]: !current[key] }));
+  };
+
+  const openMissingDetails = async () => {
+    if (missingDetailsOpen) {
+      closeMissingDetails();
+      return;
+    }
+    missingDetailsController.current?.abort();
+    const controller = new AbortController();
+    missingDetailsController.current = controller;
+    setMissingDetailsOpen(true);
+    setMissingDetailsLoading(true);
+    setMissingDetailsError("");
+    setMissingDetails(null);
+    try {
+      const { data } = await api.get("/api/consultation-details", { params: { customerId: detailsRecordId }, signal: controller.signal });
+      if (!controller.signal.aborted && currentPatient.current === patientId) {
+        setMissingDetails(getMissingCallDetails(data?.[0]));
+      }
+    } catch (requestError) {
+      if (!controller.signal.aborted) setMissingDetailsError("Could not load the saved form details. Please try again.");
+    } finally {
+      if (missingDetailsController.current === controller) {
+        missingDetailsController.current = null;
+        setMissingDetailsLoading(false);
+      }
+    }
   };
 
   const handleOpen = async () => {
@@ -431,6 +490,14 @@ export default function PatientAnalysisPanel({ customerId }) {
   const waitingForTranscript = states.some(value => value?.pendingCount > 0);
   const retryingTranscript = states.some(value => value?.status === "retrying");
   const updatingOutputs = !waitingForTranscript && states.some(value => value?.status === "updating");
+  const briefHasNewActivity = !brief || brief.hasNewActivity === true || brief.needsRefresh === true || pipeline.brief?.status === "updating";
+  const analysisHasNewActivity = !analysis || pipeline.analysis?.status === "updating";
+  const missingDetailItems = missingDetails
+    ? [
+      ...(getPatientAge(brief?.patient) ? [] : [{ section: "profile", label: "Age" }]),
+      ...Object.entries(missingDetails).flatMap(([section, fields]) => fields.map(label => ({ section, label }))),
+    ]
+    : [];
 
   let canUseBrief = false;
   try {
@@ -443,17 +510,36 @@ export default function PatientAnalysisPanel({ customerId }) {
 
   return (
     <>
-      <Box sx={{ display: "flex", justifyContent: "flex-end", mb: 2 }}>
+      <Box sx={{ display: "flex", justifyContent: "flex-end", mb: inline ? 0 : 2 }}>
         <Button variant="outlined" startIcon={<AutoAwesomeIcon />} onClick={handleOpen}>
           Patient call brief
         </Button>
       </Box>
-      <Dialog open={open} onClose={handleClose} fullWidth maxWidth="md">
-        <DialogTitle sx={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          Patient call brief
+      <Dialog
+        open={open}
+        onClose={handleClose}
+        fullWidth
+        maxWidth={false}
+        PaperProps={{ sx: {
+          width: missingDetailsOpen ? "min(1320px, calc(100vw - 48px))" : "min(900px, calc(100vw - 48px))",
+          maxWidth: "none",
+          transition: theme => theme.transitions.create("width", { duration: theme.transitions.duration.shorter }),
+        } }}
+      >
+        <DialogTitle sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 2 }}>
+          <Box sx={{ display: "flex", alignItems: "baseline", gap: 1.5, flexWrap: "wrap" }}>
+            <Typography component="span" variant="h6" sx={{ fontWeight: 700 }}>Patient call brief</Typography>
+            {brief?.generatedAt && (
+              <Typography component="span" variant="caption" color="text.secondary">
+                Call brief last updated {formatDate(brief.generatedAt)}
+              </Typography>
+            )}
+          </Box>
           {Object.entries(jobs).filter(([, job]) => pendingJob(job)).map(([kind, job]) => <Chip key={kind} size="small" label={`${kind === "analysis" ? "Source history" : "Call brief"}: ${["active", "summarizing"].includes(job.status) ? "generating" : "queued"}`} />)}
         </DialogTitle>
-        <DialogContent dividers>
+        <DialogContent dividers sx={{ p: 0, overflow: "hidden" }}>
+          <Box sx={{ display: "flex", flexDirection: { xs: "column", md: "row" }, alignItems: "stretch", maxHeight: "calc(100vh - 160px)" }}>
+          <Box sx={{ flex: "1 1 auto", minWidth: 0, overflowY: "auto", p: 3 }}>
           <Stack spacing={2}>
             {error && <Alert severity="error">{error}</Alert>}
             {(waitingForTranscript || updatingOutputs) && <Alert severity={retryingTranscript ? "warning" : "info"}>
@@ -465,9 +551,14 @@ export default function PatientAnalysisPanel({ customerId }) {
               {(brief || analysis) && " Any saved content below may not include the latest call."}
               {watchExpired && " Automatic checks in this panel have paused. Close and reopen it to check again; processing continues in the background."}
             </Alert>}
-            {brief?.generatedAt && <Typography variant="caption" color="text.secondary">Call brief last updated {formatDate(brief.generatedAt)}</Typography>}
             {brief ? (
-              <CallBriefCard brief={brief} onLog={saveOutcome} onRefresh={refreshBrief} />
+              <CallBriefCard
+                brief={brief}
+                onLog={saveOutcome}
+                onRefresh={refreshBrief}
+                onViewMissingDetails={openMissingDetails}
+                missingDetailsOpen={missingDetailsOpen}
+              />
             ) : (
               <Alert severity="info">{waitingForTranscript ? "The first call brief will be prepared after Zoom’s transcript arrives." : pendingJob(jobs.brief) ? "Your call brief request is in progress." : "No call brief exists yet. Prepare one to get the next best action."}</Alert>
             )}
@@ -490,16 +581,88 @@ export default function PatientAnalysisPanel({ customerId }) {
                     orderFacts={(brief?.glance || []).filter(fact => /^order\b/i.test(String(fact.source || "").trim()))}
                   />
                   <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
-                    <Button size="small" onClick={handleAnalyse} disabled={loading || waitingForTranscript || (pendingJob(jobs.analysis) && !jobs.analysis.paused)}>Refresh source history</Button>
+                    <Button size="small" onClick={handleAnalyse} disabled={!analysisHasNewActivity || loading || waitingForTranscript || (pendingJob(jobs.analysis) && !jobs.analysis.paused)}>
+                      {analysis ? "Refresh source history" : "Prepare source history"}
+                    </Button>
                   </Box>
                 </Stack>
               </AccordionDetails>
             </Accordion>
           </Stack>
+          </Box>
+          {missingDetailsOpen && (
+            <Box
+              component="aside"
+              id="missing-call-details-panel"
+              role="region"
+              aria-labelledby="missing-call-details-title"
+              sx={{
+                flex: { xs: "0 0 auto", md: "0 0 410px" },
+                width: { xs: "100%", md: 410 },
+                maxWidth: { xs: "none", md: "44%" },
+                borderLeft: { xs: 0, md: "1px solid" },
+                borderTop: { xs: "1px solid", md: 0 },
+                borderColor: "divider",
+                bgcolor: "#fafbfc",
+                overflowY: "auto",
+              }}
+            >
+              <Box sx={{ position: "sticky", top: 0, zIndex: 1, bgcolor: "#fafbfc", borderBottom: "1px solid", borderColor: "divider", px: 2.5, py: 1.75, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 2 }}>
+                <Box>
+                  <Typography id="missing-call-details-title" variant="h6" sx={{ fontWeight: 700 }}>Missing patient details</Typography>
+                </Box>
+                <Button size="small" onClick={closeMissingDetails}>Close</Button>
+              </Box>
+              <Box sx={{ p: 2.5 }}>
+                {missingDetailsLoading ? (
+                  <Stack alignItems="center" spacing={1.5} sx={{ py: 6 }}>
+                    <CircularProgress size={28} aria-label="Loading missing details" />
+                    <Typography variant="body2" color="text.secondary">Checking saved patient information…</Typography>
+                  </Stack>
+                ) :
+                  missingDetailsError ? <Alert severity="error">{missingDetailsError}</Alert> :
+                    missingDetails && <Stack spacing={2.5}>
+                      {missingDetailItems.length ? (
+                        <Box sx={{ bgcolor: "background.paper", border: "1px solid", borderColor: "divider", borderRadius: 2, overflow: "hidden" }}>
+                            <List dense disablePadding aria-label="Missing fields">
+                              {missingDetailItems.map(({ section, label }, index) => (
+                                <ListItem
+                                  key={`${section}:${label}`}
+                                  component="label"
+                                  sx={{ px: 1.25, py: 0.5, gap: 0.25, cursor: "pointer", borderBottom: index < missingDetailItems.length - 1 ? "1px solid" : 0, borderColor: "divider", bgcolor: askedMissingDetails[`${section}:${label}`] ? "#f1f8f4" : "background.paper", transition: "background-color 120ms ease" }}
+                                >
+                                  <Checkbox
+                                    size="small"
+                                    color="success"
+                                    checked={Boolean(askedMissingDetails[`${section}:${label}`])}
+                                    onChange={() => toggleAskedMissingDetail(section, label)}
+                                    inputProps={{ "aria-label": `Asked ${label}` }}
+                                  />
+                                  <ListItemText
+                                    primary={label}
+                                    secondary={askedMissingDetails[`${section}:${label}`] ? "Asked during this call" : undefined}
+                                    primaryTypographyProps={{ variant: "body2", fontWeight: 500, sx: { textDecoration: askedMissingDetails[`${section}:${label}`] ? "line-through" : "none", color: askedMissingDetails[`${section}:${label}`] ? "text.secondary" : "text.primary" } }}
+                                    secondaryTypographyProps={{ variant: "caption", color: "success.main" }}
+                                  />
+                                </ListItem>
+                              ))}
+                            </List>
+                        </Box>
+                      ) : (
+                        <Stack direction="row" spacing={1} alignItems="center" sx={{ color: "success.main", bgcolor: "#f6fbf7", borderRadius: 2, p: 2 }}>
+                          <CheckCircleOutlineIcon fontSize="small" />
+                          <Typography variant="body2" sx={{ fontWeight: 500 }}>All details recorded</Typography>
+                        </Stack>
+                      )}
+                    </Stack>}
+              </Box>
+            </Box>
+          )}
+          </Box>
         </DialogContent>
         <DialogActions>
           <Button onClick={handleClose}>Close</Button>
-          <Button variant="contained" onClick={refreshBrief} disabled={briefLoading || loading || waitingForTranscript || (pendingJob(jobs.brief) && !jobs.brief.paused)}>
+          <Button variant="contained" onClick={refreshBrief} disabled={!briefHasNewActivity || briefLoading || loading || waitingForTranscript || (pendingJob(jobs.brief) && !jobs.brief.paused)}>
             {briefLoading ? "Preparing…" : brief ? "Refresh call brief" : "Prepare call brief"}
           </Button>
         </DialogActions>
