@@ -342,7 +342,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
     try {
       const { data } = await api.get("/api/consultation-details", { params: { customerId: detailsRecordId }, signal: controller.signal });
       if (!controller.signal.aborted && currentPatient.current === patientId) {
-        setMissingDetails(getMissingCallDetails(data?.[0]));
+        setMissingDetails(getMissingCallDetails(data));
       }
     } catch (requestError) {
       if (!controller.signal.aborted) setMissingDetailsError("Could not load the saved form details. Please try again.");
