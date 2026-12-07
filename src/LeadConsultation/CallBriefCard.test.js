@@ -65,7 +65,7 @@ test.each([0, 1, 2, 3])("always renders three highlights with %i supported call 
   const highlights = Array.from(card.querySelectorAll(".cb-fact strong"), node => node.textContent);
   expect(highlights).toHaveLength(3);
   expect(highlights.slice(0, count)).toEqual(glance.map(fact => fact.text));
-  if (count === 1) expect(highlights).toEqual(["Follow-up on 8 December", "Stage: Follow Up", "Speak Hindi"]);
+  if (count === 1) expect(highlights).toEqual(["Follow-up on 8 December", "Stage: Follow Up", "Follow-up 20 Nov"]);
   expect(card.textContent).not.toContain("Stage not recorded");
   expect(card.textContent).not.toContain("Language not recorded");
 });
@@ -75,7 +75,7 @@ test("shows honest missing details for an empty older brief and does not change 
   const before = JSON.stringify(value);
   const card = renderCard(value);
   expect(Array.from(card.querySelectorAll(".cb-fact strong"), node => node.textContent)).toEqual([
-    "Stage not recorded", "Language not recorded", "Call plan not recorded",
+    "Stage not recorded", "Patient context not recorded", "Call plan not recorded",
   ]);
   expect(JSON.stringify(value)).toBe(before);
 });
@@ -87,7 +87,7 @@ test("ignores empty and repeated facts without moving shipment details back into
   ] });
   expect(card.querySelectorAll(".cb-fact")).toHaveLength(3);
   expect(Array.from(card.querySelectorAll(".cb-fact strong"), node => node.textContent)).toEqual([
-    "Follow-up on 8 December", "Speak Hindi", "Call later",
+    "Follow-up on 8 December", "Follow-up 20 Nov", "Call later",
   ]);
   expect(card.textContent).not.toContain("Payment pending");
 });
@@ -129,4 +129,20 @@ test('renders stored scenario actions and guidance without inventing scenario da
   expect(container.textContent).toContain('Confirm start and baseline');
   expect(container.textContent).toContain('Do not change medicines');
   expect(renderCard(brief).querySelector('.cb-agent-actions')).toBeNull();
+});
+
+
+test('shows one warning prefix even for older prefixed values', () => {
+  const card = renderCard({ ...brief, dont: "Don't: Don't: Do not invent dates" });
+  expect(card.querySelector('.cb-dont').textContent).toBe("Don't: Do not invent dates");
+});
+test('uses patient context instead of a duplicate language highlight', () => {
+  const card = renderCard({ ...brief, language: 'English', stage: 'New', glance: [], contextHighlight: { text: 'Delivery not confirmed', source: 'Patient context' } });
+  expect([...card.querySelectorAll('.cb-fact strong')].map(e => e.textContent)).toEqual(['Stage: New', 'Delivery not confirmed', 'Call later']);
+});
+test('restores Saved from the server outcome for the current brief', () => {
+  const value = { ...brief, version: 3, savedOutcome: { ...brief.afterCall[0], briefVersion: 3 } };
+  const card = renderCard(value);
+  expect(card.querySelector('.cb-outcome').textContent).toContain('Saved ✓');
+  expect(card.querySelector('.cb-outcome').disabled).toBe(true);
 });

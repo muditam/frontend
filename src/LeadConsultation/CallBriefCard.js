@@ -37,16 +37,16 @@ export function briefHighlights(brief) {
   };
   for (const fact of Array.isArray(brief.glance) ? brief.glance : []) {
     // Order/shipment details still belong in source history, as before.
-    if (!/^order\b/i.test(String(fact?.source || "").trim())) add(fact);
+    if (!/^(order\b|language$)/i.test(String(fact?.source || "").trim()) && !/^Speak\s/i.test(String(fact?.text || ""))) add(fact);
   }
   const stage = typeof brief.stage === "string" ? brief.stage.trim() : "";
-  const language = typeof brief.language === "string" ? brief.language.trim() : "";
   if (stage) add({ text: `Stage: ${stage}`, source: "Saved brief" });
-  if (language) add({ text: `Speak ${language}`, source: "Language" });
+  if (brief.contextHighlight?.text) add(brief.contextHighlight);
+  else if (brief.when) add({ text: brief.when, source: 'Timing' });
   const decision = DECISION_META[brief.decision];
   if (decision) add({ text: decision.band, source: "Call plan" });
   if (!stage) add({ text: "Stage not recorded", source: "Missing detail" });
-  if (!language) add({ text: "Language not recorded", source: "Missing detail" });
+  add({ text: 'Patient context not recorded', source: 'Missing detail' });
   if (!decision) add({ text: "Call plan not recorded", source: "Missing detail" });
   return cards;
 }
@@ -54,13 +54,19 @@ export function briefHighlights(brief) {
 export default function CallBriefCard({ brief, onLog, onRefresh }) {
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(null);
-  const [saved, setSaved] = useState(null);
+  const [localSaved, setLocalSaved] = useState(null);
   const [error, setError] = useState("");
 
   if (!brief) return null;
   const meta = DECISION_META[brief.decision] || DECISION_META.CALL_NOW;
   const showScript = brief.decision !== "DO_NOT_CALL" && brief.confidence !== "low";
   const callFacts = briefHighlights(brief);
+  const key = `${brief.patientId || brief.patient?.name}:${brief.version}`;
+  const recorded = brief.savedOutcome;
+  const sameDate = (a, b) => String(a || '').slice(0, 10) === String(b || '').slice(0, 10);
+  const recordedIndex = recorded ? (brief.afterCall || []).findIndex(a => a.label === recorded.label && a.leadStatus === recorded.leadStatus && sameDate(a.followUpOn, recorded.followUpOn)) : -1;
+  const saved = recordedIndex >= 0 ? recordedIndex : localSaved?.key === key ? localSaved.index : null;
+  const warning = String(brief.scenarioDont || brief.dont || '').replace(/^(?:\s*don['’]?t\s*:\s*)+/i, '').trim();
 
   const copyOpener = async () => {
     try {
@@ -76,7 +82,7 @@ export default function CallBriefCard({ brief, onLog, onRefresh }) {
     setError("");
     try {
       await onLog(outcome);
-      setSaved(index);
+      setLocalSaved({ key, index });
     } catch (e) {
       setError(e?.message || "Could not save. Try again.");
     } finally {
@@ -168,7 +174,7 @@ export default function CallBriefCard({ brief, onLog, onRefresh }) {
               ))}
             </div>
           )}
-          {(brief.scenarioDont || brief.dont) && <div className="cb-dont"><strong>Don't: </strong>{brief.scenarioDont || brief.dont}</div>}
+          {warning && <div className="cb-dont"><strong>Don't: </strong>{warning}</div>}
         </section>
       )}
 
