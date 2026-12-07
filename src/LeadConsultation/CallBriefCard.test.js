@@ -118,3 +118,15 @@ test("shows only the latest shipment summary above collapsed details", () => {
   expect(card.querySelector(".cb-shipments > details").open).toBe(false);
   expect(card.querySelectorAll(".cb-shipments > p")).toHaveLength(1);
 });
+
+test('renders stored scenario actions and guidance without inventing scenario data for legacy briefs', () => {
+  const scenarioBrief = { ...brief, scenario: { title: 'Treatment started', reason: 'Delivery confirmed' },
+    agentActions: [{ id: 'action-1', action: 'Ask when treatment started' }, { id: 'action-2', action: 'Confirm receipt' }, { id: 'action-3', action: 'Agree next review' }],
+    scenarioFocus: { label: 'Focus', text: 'Confirm start and baseline' }, scenarioDont: 'Do not change medicines', offer: null };
+  const container = renderCard(scenarioBrief);
+  expect(container.querySelectorAll('.cb-agent-actions li')).toHaveLength(3);
+  expect(container.textContent).toContain('Treatment started');
+  expect(container.textContent).toContain('Confirm start and baseline');
+  expect(container.textContent).toContain('Do not change medicines');
+  expect(renderCard(brief).querySelector('.cb-agent-actions')).toBeNull();
+});

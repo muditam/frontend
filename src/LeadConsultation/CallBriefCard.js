@@ -98,6 +98,7 @@ export default function CallBriefCard({ brief, onLog, onRefresh }) {
           {brief.patient?.meta && <span className="cb-meta">{brief.patient.meta}</span>}
           {brief.language && <span className="cb-lang">Speak {brief.language}</span>}
         </div>
+        {brief.scenario?.title && <div className="cb-scenario"><strong>{brief.scenario.title}</strong><span>{brief.scenario.reason}</span></div>}
         {brief.goal?.trim() && <p className="cb-goal"><small>Goal</small>{brief.goal.trim()}</p>}
         {brief.goal?.trim() && brief.lines?.nextStep?.text?.trim() && (
           <dl className="cb-lines"><div className="cb-line"><dt>Next step</dt><dd>{brief.lines.nextStep.text.trim()}</dd></div></dl>
@@ -137,11 +138,23 @@ export default function CallBriefCard({ brief, onLog, onRefresh }) {
               <button type="button" className="cb-btn" onClick={copyOpener}>{copied ? "Copied" : "Copy"}</button>
             </div>
           )}
+          {brief.scenario && brief.agentActions?.length > 0 && (
+            <ol className="cb-agent-actions" aria-label="Actions for this call">
+              {brief.agentActions.slice(0, 4).map((item, index) => {
+                const text = typeof item.action === 'string' ? item.action.trim() : '';
+                const split = text.indexOf(' ');
+                return <li key={item.id || index}><span className="cb-action-number" aria-hidden="true">{index + 1}</span><p>{split > 0 ? <><strong>{text.slice(0, split)}</strong>{text.slice(split)}</> : text}</p></li>;
+              })}
+            </ol>
+          )}
+          {brief.scenarioFocus?.text && !brief.offer && (
+            <div className="cb-offer cb-scenario-focus"><span>{brief.scenarioFocus.label || 'Focus'}</span><b>{brief.scenarioFocus.text}</b></div>
+          )}
           {brief.offer && (
             <div className="cb-offer">
               <span>Offer</span>
               <b>{brief.offer.product} {brief.offer.pack}</b>
-              <span>{brief.offer.basis === "last_order" ? "same as last order" : "as advised in consultation"} · no extra discount</span>
+              <span>{brief.offer.basis === "last_order" ? "same as last order" : "as advised in consultation"}{!brief.scenario ? ' · no extra discount' : ''}</span>
             </div>
           )}
           {brief.ifTheySay?.length > 0 && (
@@ -155,7 +168,7 @@ export default function CallBriefCard({ brief, onLog, onRefresh }) {
               ))}
             </div>
           )}
-          {brief.dont && <div className="cb-dont">{brief.dont}</div>}
+          {(brief.scenarioDont || brief.dont) && <div className="cb-dont"><strong>Don't: </strong>{brief.scenarioDont || brief.dont}</div>}
         </section>
       )}
 
