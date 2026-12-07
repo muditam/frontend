@@ -1048,6 +1048,13 @@ export default function WhatsAppUI() {
   const [oldestCursor, setOldestCursor] = useState("");
   const [favoritePhones, setFavoritePhones] = useState({});
   const [favoritesRevision, setFavoritesRevision] = useState(0);
+  const conversationRequestRef = useRef(0);
+  const refreshFavoriteConversations = useCallback(() => {
+    // Counts are scoped by the server, not the number of locally saved phones.
+    // Invalidate pre-migration reads before requesting the updated list/counts.
+    conversationRequestRef.current += 1;
+    setFavoritesRevision((value) => value + 1);
+  }, []);
   const [favoriteSaving, setFavoriteSaving] = useState(false);
   const favoriteSavingRef = useRef(false);
   const favoritesTouchedRef = useRef(false);
@@ -1341,6 +1348,7 @@ export default function WhatsAppUI() {
               }));
             const migrated = await favoriteSyncRef.current;
             if (cancelled) return;
+            refreshFavoriteConversations();
             serverPhones = Array.isArray(migrated?.favoritePhones) ? migrated.favoritePhones : cachedPhones;
           }
         }
@@ -1356,7 +1364,7 @@ export default function WhatsAppUI() {
     })();
 
     return () => { cancelled = true; };
-  }, [favoritesStorageKey]);
+  }, [favoritesStorageKey, refreshFavoriteConversations]);
 
   const persistFavorites = useCallback(
     (next) => {
@@ -1411,7 +1419,7 @@ export default function WhatsAppUI() {
         );
         favoritesInitializedRef.current = true;
         persistFavorites(next);
-        setFavoritesRevision((value) => value + 1);
+        refreshFavoriteConversations();
       } catch (error) {
         let reconciled = false;
         try {
@@ -1425,7 +1433,7 @@ export default function WhatsAppUI() {
             reconciled = true;
           }
         } catch {}
-        setFavoritesRevision((value) => value + 1);
+        refreshFavoriteConversations();
         showToast(error?.status === 409
           ? error.message
           : reconciled
@@ -1436,7 +1444,7 @@ export default function WhatsAppUI() {
         setFavoriteSaving(false);
       }
     },
-    [favoritePhones, persistFavorites, showToast]
+    [favoritePhones, persistFavorites, refreshFavoriteConversations, showToast]
   );
 
   const activeConversation = useMemo(() => {
@@ -1656,6 +1664,7 @@ export default function WhatsAppUI() {
     selectPhone = null,
     { silent = false, append = false, cursor = "" } = {}
   ) => {
+    const requestId = ++conversationRequestRef.current;
     if (append) {
       setLoadingMoreChats(true);
     } else if (!silent) {
@@ -1696,6 +1705,7 @@ export default function WhatsAppUI() {
         (await api(
           `/api/whatsapp/conversations?${params.toString()}`
         )) || [];
+      if (requestId !== conversationRequestRef.current) return;
 
       const serverList = Array.isArray(data)
         ? data
@@ -1735,14 +1745,13 @@ export default function WhatsAppUI() {
         setActiveChat({ phone: digitsOnly(selectPhone) });
       }
     } catch (e) {
-      if (!silent) {
+      if (requestId === conversationRequestRef.current && !silent) {
         showToast(e.message || "Failed to load conversations", "error");
       }
     } finally {
-      if (append) {
+      if (requestId === conversationRequestRef.current) {
         setLoadingMoreChats(false);
-      } else if (!silent) {
-        setLoadingChats(false);
+        if (!silent || !append) setLoadingChats(false);
       }
     }
   }, [
@@ -1973,6 +1982,7 @@ export default function WhatsAppUI() {
 
   useEffect(() => {
     refreshConversations(null, { silent: false });
+    return () => { conversationRequestRef.current += 1; };
   }, [favoritesRevision, refreshConversations]);
   useEffect(() => { fetchTemplates(); }, [fetchTemplates]);
 
