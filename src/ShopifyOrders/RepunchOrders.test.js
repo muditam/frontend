@@ -155,12 +155,16 @@ test('RTO and repunched tabs show source/replacement links and prevent duplicate
   await screen.findByText('#MA100');
   expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy();
   expect(screen.queryByText(/Tracking source:/i)).toBeNull();
+  expect(screen.getByText('RTO order / date').closest('th')).toHaveClass('MuiTableCell-alignCenter');
   expect(screen.getByText('Sales Expert')).toBeTruthy();
+  expect(screen.getByText('Sales Expert').closest('td')).toHaveClass('MuiTableCell-alignCenter');
   expect(screen.getByText('Repunched as #MA101')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Repunch Order' }).disabled).toBe(true);
   expect(axios.get.mock.calls[0][1].params.dateFrom).toBe('');
   fireEvent.click(screen.getByRole('tab', { name: 'Repunched Orders' }));
   await screen.findByText('#MA101');
+  expect(screen.getByText('Original RTO order').closest('th')).toHaveClass('MuiTableCell-alignCenter');
+  expect(screen.getByText('#MA101').closest('td')).toHaveClass('MuiTableCell-alignCenter');
   expect(screen.getByText('For #MA100')).toBeTruthy();
   expect(screen.getByText('Ops Agent')).toBeTruthy();
   expect(screen.getByText('₹1.00')).toBeTruthy();
