@@ -111,7 +111,8 @@ test("keeps a relevant order fact in highlights and detailed shipment history in
   expect(card.textContent).toContain('Payment pending');
   const history=document.createElement('div');
   history.innerHTML=renderToStaticMarkup(<ShipmentHistory shipments={shipments} orderFacts={brief.glance}/>);
-  expect(history.textContent).toContain("MA1 · RTO Delivered");
+  expect(history.querySelector('.cb-shipment-latest').textContent).toContain("MA1");
+  expect(history.querySelector('.cb-shipment-latest').textContent).toContain("RTO Delivered");
   expect(history.textContent).toContain("Tracking may be stale");
   expect(history.textContent).toContain("Failed delivery attempt");
   expect(history.textContent).toContain('Payment pending');
@@ -124,9 +125,10 @@ test("shows only the latest shipment summary above collapsed details", () => {
     { orderId: "MA1", status: "In Transit", latestEventAt: "2026-11-18T10:00:00Z" },
     { orderId: "MA2", status: "Delivered", latestEventAt: "2026-11-20T10:00:00Z" },
   ]}/>);
-  expect(card.querySelector(".cb-shipments > p").textContent).toBe("MA2 · Delivered");
-  expect(card.querySelector(".cb-shipments > details").open).toBe(false);
-  expect(card.querySelectorAll(".cb-shipments > p")).toHaveLength(1);
+  expect(card.querySelector(".cb-shipment-latest").textContent).toContain("MA2");
+  expect(card.querySelector(".cb-shipment-latest").textContent).toContain("Delivered");
+  expect(card.querySelector(".cb-shipment-details").open).toBe(false);
+  expect(card.querySelectorAll(".cb-shipment-latest")).toHaveLength(1);
 });
 
 test('renders stored scenario actions and guidance without inventing scenario data for legacy briefs', () => {
@@ -151,6 +153,20 @@ test('hides scenario metadata and moves only concrete evidence into the history 
   expect(card.querySelector('.cb-scenario')).toBeNull();
   expect(card.textContent).not.toContain('Order delivered / treatment started');
   expect([...card.querySelectorAll('.cb-fact strong')].map(node => node.textContent)[0]).toBe('Order MA167495 delivered 2026-11-23');
+});
+
+test('shows one card when scenario and history describe the same delivery event', () => {
+  const card = renderCard({ ...brief, scenario: {
+    title: 'Order delivered / treatment started',
+    reason: 'Order MA168161 delivered 2026-11-26',
+  }, glance: [
+    { text: 'Order delivered November 26', source: 'Order', date: '2026-11-26' },
+    { text: 'Patient asked about dosage', source: 'WhatsApp', date: '2026-11-27' },
+  ] });
+  expect([...card.querySelectorAll('.cb-fact strong')].map(node => node.textContent)).toEqual([
+    'Order MA168161 delivered 2026-11-26',
+    'Patient asked about dosage',
+  ]);
 });
 
 

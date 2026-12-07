@@ -29,11 +29,23 @@ const timeOf = (iso) => {
 export function briefHighlights(brief) {
   const cards = [];
   const seen = new Set();
+  const seenEvents = new Set();
+  const eventKey = (card, text) => {
+    const kind = /\bdeliver(?:ed|y)\b/i.test(text) ? "delivered"
+      : /\border(?:ed| created| placed)\b/i.test(text) ? "ordered"
+      : "";
+    if (!kind) return "";
+    const suppliedDate = String(card?.date || "").match(/\d{4}-\d{2}-\d{2}/)?.[0];
+    const writtenDate = text.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0];
+    return suppliedDate || writtenDate ? `${kind}:${suppliedDate || writtenDate}` : "";
+  };
   const add = (card) => {
     const text = typeof card?.text === "string" ? card.text.trim() : "";
     const key = text.replace(/\s+/g, " ").toLowerCase();
-    if (!text || seen.has(key) || cards.length === 3) return;
+    const semanticKey = eventKey(card, text);
+    if (!text || seen.has(key) || (semanticKey && seenEvents.has(semanticKey)) || cards.length === 3) return;
     seen.add(key);
+    if (semanticKey) seenEvents.add(semanticKey);
     cards.push({ ...card, text });
   };
   const scenarioReason = String(brief.scenario?.reason || "").trim();
@@ -116,7 +128,12 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
                 aria-expanded={missingDetailsOpen}
                 aria-controls="missing-call-details-panel"
               >
-                {missingDetailsOpen ? "Hide missing details" : "View missing details"}
+                <span className="cb-missing-icon" aria-hidden="true">!</span>
+                <span className="cb-missing-copy">
+                  <small>{missingDetailsOpen ? "Details open" : "Important"}</small>
+                  <span>{missingDetailsOpen ? "Hide missing details" : "Complete missing details"}</span>
+                </span>
+                <span className="cb-missing-arrow" aria-hidden="true">{missingDetailsOpen ? "×" : "→"}</span>
               </button>
             )}
           </div>
