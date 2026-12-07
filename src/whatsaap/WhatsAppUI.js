@@ -3456,17 +3456,21 @@ export default function WhatsAppUI() {
                             {displayName}
                           </Typography>
                           <Stack direction="row" spacing={0.25} alignItems="center" sx={{ flexShrink: 0 }}>
-                            <IconButton
-                              size="small"
-                              disabled={favoriteSaving}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleFavourite(chat.phone);
-                              }}
-                              sx={{ p: 0.25, color: fav ? "#f59e0b" : "#98a2b3" }}
-                            >
-                              {fav ? <StarIcon sx={{ fontSize: 16 }} /> : <StarBorderIcon sx={{ fontSize: 16 }} />}
-                            </IconButton>
+                            <Tooltip title={fav ? "Remove favourite" : "Mark favourite"}>
+                              <span>
+                                <IconButton
+                                  size="small"
+                                  disabled={favoriteSaving}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleFavourite(chat.phone);
+                                  }}
+                                  sx={{ p: 0.25, color: fav ? "#f59e0b" : "#98a2b3" }}
+                                >
+                                  {fav ? <StarIcon sx={{ fontSize: 16 }} /> : <StarBorderIcon sx={{ fontSize: 16 }} />}
+                                </IconButton>
+                              </span>
+                            </Tooltip>
                             <Typography sx={{ fontSize: 11, color: unread > 0 ? "#128C7E" : LIGHT.subtext, whiteSpace: "nowrap" }}>
                               {formatLastActive(chat.lastMessageAt)}
                             </Typography>
@@ -3968,27 +3972,29 @@ export default function WhatsAppUI() {
                   </IconButton>
                 </Tooltip>
                 <Tooltip title={activeIsFavourite ? "Remove favourite" : "Mark favourite"}>
-                  <IconButton
-                    disabled={favoriteSaving}
-                    onClick={() => toggleFavourite(activeChat?.phone || activeP10)}
-                    sx={{
-                      width: 34,
-                      height: 34,
-                      bgcolor: "#fff",
-                      border: `1px solid ${LIGHT.border}`,
-                      color: activeIsFavourite ? "#f59e0b" : LIGHT.subtext,
-                      "&:hover": {
-                        bgcolor: "#f8fafc",
-                        color: activeIsFavourite ? "#d97706" : LIGHT.text,
-                      },
-                    }}
-                  >
-                    {activeIsFavourite ? (
-                      <StarIcon sx={{ fontSize: 19 }} />
-                    ) : (
-                      <StarBorderIcon sx={{ fontSize: 19 }} />
-                    )}
-                  </IconButton>
+                  <span>
+                    <IconButton
+                      disabled={favoriteSaving}
+                      onClick={() => toggleFavourite(activeChat?.phone || activeP10)}
+                      sx={{
+                        width: 34,
+                        height: 34,
+                        bgcolor: "#fff",
+                        border: `1px solid ${LIGHT.border}`,
+                        color: activeIsFavourite ? "#f59e0b" : LIGHT.subtext,
+                        "&:hover": {
+                          bgcolor: "#f8fafc",
+                          color: activeIsFavourite ? "#d97706" : LIGHT.text,
+                        },
+                      }}
+                    >
+                      {activeIsFavourite ? (
+                        <StarIcon sx={{ fontSize: 19 }} />
+                      ) : (
+                        <StarBorderIcon sx={{ fontSize: 19 }} />
+                      )}
+                    </IconButton>
+                  </span>
                 </Tooltip>
               </Stack>
 	            </Box>
