@@ -48,7 +48,7 @@ export default function HealthExpertLeads() {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
-  const [result, setResult] = useState({ items: [], total: 0, hasMore: false });
+  const [result, setResult] = useState({ items: [], total: 0, page: 1, search: '', hasMore: false });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retentionAgents, setRetentionAgents] = useState([]);
@@ -73,7 +73,7 @@ export default function HealthExpertLeads() {
       params: { page, search: query || undefined },
       signal: controller.signal,
     }).then(({ data }) => {
-      if (!controller.signal.aborted) setResult(data);
+      if (!controller.signal.aborted) setResult({ ...data, search: query });
     }).catch((requestError) => {
       if (!controller.signal.aborted) {
         setError(requestError.response?.data?.message || 'Could not load Health Expert leads. Please retry.');
@@ -84,8 +84,10 @@ export default function HealthExpertLeads() {
     return () => controller.abort();
   }, [page, query, revision]);
 
-  const first = result.total ? (page - 1) * PAGE_SIZE + 1 : 0;
-  const last = Math.min(page * PAGE_SIZE, result.total || 0);
+  const resultsAreStale = loading || result.page !== page || result.search !== query || search.trim() !== query;
+  const displayedPage = Number(result.page || 1);
+  const first = result.total ? (displayedPage - 1) * PAGE_SIZE + 1 : 0;
+  const last = Math.min(displayedPage * PAGE_SIZE, result.total || 0);
 
   const loadRetentionAgents = async () => {
     if (agentsLoaded || agentsLoading) return;
@@ -104,25 +106,24 @@ export default function HealthExpertLeads() {
   };
 
   const saveAssignment = async (lead, retentionAgentId) => {
-    if (!lead?._id || !retentionAgentId || assignmentSaving) return;
+    if (!lead?._id || !retentionAgentId || assignmentSaving || resultsAreStale) return;
     setAssignmentSaving(lead._id);
     setAssignmentError('');
     try {
-      const { data } = await api.patch(`/api/health-expert/review-leads/${lead._id}/assignment`, {
+      await api.patch(`/api/health-expert/review-leads/${lead._id}/assignment`, {
         retentionAgentId,
       });
-      const assignedExpert = data?.item?.assignedRetentionAgent || data?.item?.assignedExpert || '';
-      setResult((current) => ({
-        ...current,
-        items: current.items.map((item) => item._id === lead._id
-          ? {
-            ...item,
-            assignedExpert,
-            assignedRetentionAgent: assignedExpert,
-            healthExpertAssigned: assignedExpert,
-          }
-          : item),
-      }));
+      setResult((current) => {
+        const total = Math.max(0, Number(current.total || 0) - 1);
+        return {
+          ...current,
+          items: current.items.filter((item) => item._id !== lead._id),
+          total,
+          hasMore: page * PAGE_SIZE < total,
+        };
+      });
+      if (result.items.length === 1 && page > 1) setPage((value) => Math.max(1, value - 1));
+      else setRevision((value) => value + 1);
     } catch (requestError) {
       setAssignmentError(requestError.response?.data?.message || 'Could not assign this lead. Please retry.');
     } finally {
@@ -198,7 +199,7 @@ export default function HealthExpertLeads() {
                     <TableCell>{lead.healthExpertOutreach?.current?.outcome || '—'}</TableCell>
                     <TableCell align="center">{Number(lead.callAttempts || 0)}</TableCell>
                     <TableCell>
-                      <FormControl size="small" sx={{ minWidth: 190 }} disabled={Boolean(assignmentSaving)}>
+                      <FormControl size="small" sx={{ minWidth: 190 }} disabled={resultsAreStale || Boolean(assignmentSaving)}>
                         <Select
                           value={retentionAgents.find((agent) => agent.fullName === lead.assignedRetentionAgent)?.id || ''}
                           displayEmpty
@@ -232,7 +233,9 @@ export default function HealthExpertLeads() {
         </TableContainer>
 
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 2, mt: 2 }}>
-          <Typography color="text.secondary">{first}–{last} of {Number(result.total || 0).toLocaleString('en-IN')}</Typography>
+          <Typography color="text.secondary" aria-live="polite">
+            {resultsAreStale ? `Updating results${result.total ? ` · showing page ${displayedPage}` : ''}…` : `${first}–${last} of ${Number(result.total || 0).toLocaleString('en-IN')}`}
+          </Typography>
           <Button variant="outlined" disabled={loading || page === 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Previous</Button>
           <Button variant="outlined" disabled={loading || !result.hasMore} onClick={() => setPage((value) => value + 1)}>Next</Button>
         </Box>

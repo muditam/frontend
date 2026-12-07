@@ -14,6 +14,9 @@ export function CallHistory({ lead }) {
 
 export function CallTracker({ lead }) {
   const calls = lead.healthExpertOutreach?.calls || [];
+  // Dialer-open events are activity markers, not separate call attempts. Older
+  // records may contain both one marker and its saved outcome.
+  const attempts = calls.filter((call) => call.outcome !== 'Call initiated');
   const latestCall = lead.healthExpertOutreach?.current || calls[calls.length - 1];
   const startedAt = lead.healthExpertOutreach?.startedAt;
   const today = dayKey(new Date());
@@ -22,11 +25,11 @@ export function CallTracker({ lead }) {
   return <div className="he-subpanel"><div className="he-between"><div><h3>7-day call tracker</h3><p className="he-help">{start ? `Started ${start} · First logged attempt · IST` : 'Starts with the first logged call attempt'}</p></div><span className="he-pill he-blue">{!start ? 'Not started' : elapsed >= 7 ? 'Window ended' : `Day ${elapsed + 1} of 7`}</span></div>
     <div className="he-seven">{Array.from({ length: 7 }, (_, i) => {
       const key = start ? new Date(Date.parse(start) + i * 86400000).toISOString().slice(0, 10) : null;
-      const daily = key ? calls.filter((call) => dayKey(call.createdAt) === key) : [];
+      const daily = key ? attempts.filter((call) => dayKey(call.createdAt) === key) : [];
       const latest = daily[daily.length - 1];
       const label = latest?.outcome || (!start ? 'Not started' : key > today ? 'Upcoming' : 'No log');
       return <div key={i} className={`${latest ? latest.outcome.startsWith('Connected') ? 'he-call-hit' : 'he-call-attempt' : ''} ${key === today ? 'he-call-today' : ''}`} title={`${key || ''} · ${label} · ${daily.length} attempts`}><b>DAY {i + 1}</b><span>{label.replace('Connected – ', '')}</span>{daily.length > 0 && <small>{daily.length} call{daily.length > 1 ? 's' : ''}</small>}</div>;
-    })}</div><div className="he-statrow"><div><small>Total call attempts</small><strong>{calls.length}</strong></div><div><small>Connected calls</small><strong>{calls.filter((call) => call.outcome.startsWith('Connected')).length}</strong></div><div><small>Coach status</small><strong className="he-coach-status">{lead.healthExpertCoachPurchase?.confirmedAt ? 'Purchased' : 'Not recorded'}</strong></div></div>{latestCall && <div className="he-last-call"><b>Latest saved outcome: {latestCall.outcome}</b><p>{latestCall.note || 'No call notes added.'}</p><small>{latestCall.by} · {new Date(latestCall.updatedAt || latestCall.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</small></div>}
+    })}</div><div className="he-statrow"><div><small>Total call attempts</small><strong>{attempts.length}</strong></div><div><small>Connected calls</small><strong>{attempts.filter((call) => call.outcome.startsWith('Connected')).length}</strong></div><div><small>Coach status</small><strong className="he-coach-status">{lead.healthExpertCoachPurchase?.confirmedAt ? 'Purchased' : 'Not recorded'}</strong></div></div>{latestCall && <div className="he-last-call"><b>Latest saved outcome: {latestCall.outcome}</b><p>{latestCall.note || 'No call notes added.'}</p><small>{latestCall.by} · {new Date(latestCall.updatedAt || latestCall.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</small></div>}
   </div>;
 }
 
