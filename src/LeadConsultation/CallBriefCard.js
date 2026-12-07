@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import "./CallBriefCard.css";
+import { getPatientAge } from "./missingCallDetails";
 
 export const DECISION_META = {
   ROUTE_TO_DOCTOR: { band: "Doctor first · don't sell", tag: "Doctor", sayLabel: "Say first" },
@@ -51,7 +52,7 @@ export function briefHighlights(brief) {
   return cards;
 }
 
-export default function CallBriefCard({ brief, onLog, onRefresh }) {
+export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDetails, missingDetailsOpen = false }) {
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(null);
   const [localSaved, setLocalSaved] = useState(null);
@@ -67,6 +68,7 @@ export default function CallBriefCard({ brief, onLog, onRefresh }) {
   const recordedIndex = recorded ? (brief.afterCall || []).findIndex(a => a.label === recorded.label && a.leadStatus === recorded.leadStatus && sameDate(a.followUpOn, recorded.followUpOn)) : -1;
   const saved = recordedIndex >= 0 ? recordedIndex : localSaved?.key === key ? localSaved.index : null;
   const warning = String(brief.scenarioDont || brief.dont || '').replace(/^(?:\s*don['’]?t\s*:\s*)+/i, '').trim();
+  const patientAge = getPatientAge(brief.patient);
 
   const copyOpener = async () => {
     try {
@@ -101,8 +103,21 @@ export default function CallBriefCard({ brief, onLog, onRefresh }) {
         <div className="cb-zone-label">Before you dial</div>
         <div className="cb-who">
           <h3>{brief.patient?.name || "Unnamed patient"}</h3>
-          {brief.patient?.meta && <span className="cb-meta">{brief.patient.meta}</span>}
-          {brief.language && <span className="cb-lang">Speak {brief.language}</span>}
+          {patientAge && <span className="cb-age">{patientAge} years</span>}
+          <div className="cb-context-actions">
+            {brief.language && <span className="cb-lang">Speak {brief.language}</span>}
+            {onViewMissingDetails && (
+              <button
+                type="button"
+                className={`cb-missing-details${missingDetailsOpen ? " cb-missing-details-active" : ""}`}
+                onClick={onViewMissingDetails}
+                aria-expanded={missingDetailsOpen}
+                aria-controls="missing-call-details-panel"
+              >
+                {missingDetailsOpen ? "Hide missing details" : "View missing details"}
+              </button>
+            )}
+          </div>
         </div>
         {brief.scenario?.title && <div className="cb-scenario"><strong>{brief.scenario.title}</strong><span>{brief.scenario.reason}</span></div>}
         {brief.goal?.trim() && <p className="cb-goal"><small>Goal</small>{brief.goal.trim()}</p>}
