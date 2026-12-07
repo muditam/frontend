@@ -69,6 +69,18 @@ export function getMissingCallDetails(details) {
   ]));
 }
 
+export function leadToCallDetails(lead) {
+  if (!lead || typeof lead !== "object") return null;
+  const details = lead.details && typeof lead.details === "object" ? lead.details : {};
+  return {
+    // Lead.details is the saved history used by retention. Its keys map to the
+    // same patient facts split between the Presales and Consultation forms.
+    presales: details,
+    consultation: details,
+    followups: Array.isArray(lead.followUps) ? lead.followUps : [],
+  };
+}
+
 export function getPatientAge(patient) {
   const directAge = Number(patient?.age);
   if (Number.isInteger(directAge) && directAge > 0 && directAge <= 120) return directAge;

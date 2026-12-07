@@ -26,7 +26,7 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import axios from "axios";
 import CallBriefCard from "./CallBriefCard";
 import ShipmentHistory from "./ShipmentHistory";
-import { getMissingCallDetails, getPatientAge } from "./missingCallDetails";
+import { getMissingCallDetails, getPatientAge, leadToCallDetails } from "./missingCallDetails";
 
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
 const api = axios.create({ baseURL: API_BASE, withCredentials: true, timeout: 20000 });
@@ -340,9 +340,16 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
     setMissingDetailsError("");
     setMissingDetails(null);
     try {
-      const { data } = await api.get("/api/consultation-details", { params: { customerId: detailsRecordId }, signal: controller.signal });
+      const requests = [api.get("/api/consultation-details", { params: { customerId: detailsRecordId }, signal: controller.signal })];
+      if (patientId.startsWith("lead:")) {
+        requests.push(api.get(`/api/leads/${encodeURIComponent(detailsRecordId)}`, { signal: controller.signal }));
+      }
+      const [consultationResult, leadResult] = await Promise.allSettled(requests);
+      if (consultationResult.status === "rejected") throw consultationResult.reason;
       if (!controller.signal.aborted && currentPatient.current === patientId) {
-        setMissingDetails(getMissingCallDetails(data));
+        const records = Array.isArray(consultationResult.value.data) ? consultationResult.value.data : [];
+        const leadDetails = leadResult?.status === "fulfilled" ? leadToCallDetails(leadResult.value.data) : null;
+        setMissingDetails(getMissingCallDetails(leadDetails ? [...records, leadDetails] : records));
       }
     } catch (requestError) {
       if (!controller.signal.aborted) setMissingDetailsError("Could not load the saved form details. Please try again.");
