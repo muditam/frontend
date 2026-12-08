@@ -362,3 +362,50 @@ test("completed job without saved analysis reports a missing result instead of s
   expect(screen.getByText(/job finished without a saved result/)).toBeTruthy();
   expect(screen.queryByRole("progressbar")).toBeNull();
 });
+
+const advancePolls = async count => {
+  for (let i = 0; i < count; i++) await act(async () => { jest.advanceTimersByTime(3000); });
+};
+
+test.each(["queued", "summarizing"])("shows a brief saved while its job still reads %s", async status => {
+  let saved = false;
+  axios.get.mockImplementation(async url => url.includes("/jobs/")
+    ? { data: { job: { status } } }
+    : { data: { brief: saved ? { version: 1 } : null, analysis: null } });
+  axios.post.mockResolvedValue({ data: { job: { jobId: "lagging-job" } } });
+  render(<PatientAnalysisPanel customerId="123" />);
+  await openPanel();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /prepare call brief/i })); });
+  saved = true;
+  await advancePolls(3);
+  expect(screen.getByText("Saved brief loaded")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /preparing/i })).toBeNull();
+  expect(screen.queryByText(/Call brief:/)).toBeNull();
+  const requests = axios.get.mock.calls.length;
+  await advancePolls(5);
+  expect(axios.get).toHaveBeenCalledTimes(requests);
+});
+
+test("an unchanged old brief or a failed saved-result check does not end a pending refresh", async () => {
+  let failReads = false;
+  let version = 1;
+  axios.get.mockImplementation(async url => {
+    if (url.includes("/jobs/")) return { data: { job: { status: "queued" } } };
+    if (failReads) throw new Error("Temporary read failure");
+    return { data: { brief: { version, hasNewActivity: true }, analysis: null } };
+  });
+  axios.post.mockResolvedValue({ data: { job: { jobId: "refresh-job" } } });
+  render(<PatientAnalysisPanel customerId="123" />);
+  await openPanel();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /refresh call brief/i })); });
+  await advancePolls(3);
+  expect(screen.getByText(/Queued—waiting for processing/)).toBeTruthy();
+  failReads = true;
+  await advancePolls(3);
+  expect(screen.getByText(/Queued—waiting for processing/)).toBeTruthy();
+  expect(screen.queryByText("Temporary read failure")).toBeNull();
+  failReads = false;
+  version = 2;
+  await advancePolls(3);
+  expect(screen.queryByText(/Queued—waiting for processing/)).toBeNull();
+});

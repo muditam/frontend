@@ -34,6 +34,7 @@ const FEATURE_ENABLED = String(process.env.REACT_APP_PATIENT_ANALYSIS_ENABLED ||
 
 const POLL_LIMIT_MS = 5 * 60 * 1000;
 const FOREGROUND_LIMIT_MS = 30 * 1000;
+const SAVED_CHECK_EVERY_POLLS = 3;
 const pendingJob = job => job && ["queued", "waiting", "prioritized", "paused", "waiting-children", "delayed", "active", "summarizing", "requesting"].includes(job.status);
 function waitForPoll(signal) {
   return new Promise((resolve, reject) => {
@@ -415,6 +416,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
       : `/api/v1/patients/${encodeURIComponent(patientId)}/analysis`;
     const existingJobId = pendingJob(jobs[kind]) ? jobs[kind].jobId : null;
     const updateJob = patch => setJobs(current => ({ ...current, [kind]: { ...current[kind], ...patch } }));
+    const isNewResult = saved => Boolean(saved) && (!previous || saved.version !== previous.version || saved.generatedAt !== previous.generatedAt);
     updateJob({ jobId: existingJobId, status: existingJobId ? "queued" : "requesting", background: false, paused: false });
     setBusy(true);
     setError("");
@@ -438,6 +440,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
       if (!jobId) throw new Error("Generation job was not created. Please try again.");
       updateJob({ jobId, status: "queued" });
       const deadline = Date.now() + POLL_LIMIT_MS;
+      let polls = 0;
       while (!signal.aborted && Date.now() < deadline) {
         const response = await api.get(`${base}/jobs/${encodeURIComponent(jobId)}`, { signal });
         if (signal.aborted) return;
@@ -454,6 +457,13 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
           return;
         }
         if (state === "failed") throw new Error(currentJob?.errorMessage || currentJob?.failedReason || "Generation failed");
+        // The result can be saved while this job still reads as pending, for example when another
+        // run produced it and this one is waiting to retry. A failed check is retried later.
+        if (++polls % SAVED_CHECK_EVERY_POLLS === 0) {
+          const saved = await load(signal).catch(() => null);
+          if (signal.aborted) return;
+          if (isNewResult(saved)) { updateJob({ status: "completed" }); return; }
+        }
         await waitForPoll(signal);
       }
       if (!signal.aborted) updateJob({ background: true, paused: true });
@@ -463,7 +473,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
       // result before reporting an error, but don't mistake an unchanged old card for success.
       try {
         const saved = await load(signal);
-        if (saved && (!previous || saved.version !== previous.version || saved.generatedAt !== previous.generatedAt)) { updateJob({ status: "completed" }); return; }
+        if (isNewResult(saved)) { updateJob({ status: "completed" }); return; }
       } catch (_) { /* Keep the original error if reading the saved result also fails. */ }
       if (!signal.aborted) {
         updateJob({ status: "failed" });
