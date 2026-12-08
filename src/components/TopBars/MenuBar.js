@@ -719,7 +719,7 @@ const MenuBar = ({ toggleDrawer }) => {
           )}
 
           {/* Operations */}
-          {user && (can("opsUndeliveredOrders") || can("opsOrders") || can("opsNdr") || can("opsRtoManagement") || can("opsRtoDelivered") || can("opsEmailUndelivered") || can("opsOnlyOrderConfirmation") || can("deliveredSalesRecord")) && (
+          {user && (can("opsUndeliveredOrders") || can("opsOrders") || can("opsNdr") || can("opsRtoManagement") || can("opsRtoDelivered") || can("opsEmailUndelivered") || can("opsOnlyOrderConfirmation")) && (
             <div className="nav-section-label">Operations</div>
           )}
 
@@ -753,10 +753,6 @@ const MenuBar = ({ toggleDrawer }) => {
 
           {user && can("opsOnlyOrderConfirmation") && (
             <NavItem to="/only-order-confirmation" icon={<AssignmentTurnedInIcon />} label="Only Order Confirmation" />
-          )}
-
-          {user && can("deliveredSalesRecord") && (
-            <NavItem to="/delivered-sales-record" icon={<FactCheckIcon />} label="Delivered Sales Record" />
           )}
 
           {/* HR */}
@@ -830,8 +826,11 @@ const MenuBar = ({ toggleDrawer }) => {
             <NavItem to="/knowledge-base" icon={<MenuBookIcon />} label="Knowledge Base" />
           )}
 
-          {user && can("myGrowthPlan") && (
-            <NavItem to="/my-growth-plan" icon={<TrendingUpIcon />} label="Growth At Muditam" />
+          {user && (can("myGrowthPlan") || can("deliveredSalesRecord")) && (
+            <DropdownGroup id="growth" icon={<TrendingUpIcon />} label="Growth">
+              {can("myGrowthPlan") && <SubItem to="/my-growth-plan" label="Growth at Muditam" />}
+              {can("deliveredSalesRecord") && <SubItem to="/delivered-sales-record" label="Delivered Sales Record" />}
+            </DropdownGroup>
           )}
 
           {user && can("aiReportExtractor") && (
