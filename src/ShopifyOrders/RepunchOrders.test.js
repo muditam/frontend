@@ -168,7 +168,9 @@ test('RTO and repunched tabs show source/replacement links and prevent duplicate
   await screen.findByText('#MA101');
   expect(screen.getByText('Original RTO order').closest('th')).toHaveClass('MuiTableCell-alignCenter');
   expect(screen.getByText('#MA101').closest('td')).toHaveClass('MuiTableCell-alignCenter');
-  expect(screen.getByText('For #MA100')).toBeTruthy();
+  // The original order has its own column; it is not repeated under the repunched order.
+  expect(screen.queryByText('For #MA100')).toBeNull();
+  expect(screen.getByText('#MA100').closest('td')).not.toBe(screen.getByText('#MA101').closest('td'));
   expect(screen.getByText('Ops Agent')).toBeTruthy();
   expect(screen.getByText('₹1.00')).toBeTruthy();
 });
