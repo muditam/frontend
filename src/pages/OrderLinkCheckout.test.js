@@ -52,13 +52,26 @@ describe("order-link Razorpay verification recovery", () => {
 
   test("shows the configured saving only while the online-payment offer is active", () => {
     expect(getOnlinePaymentOfferState({
+      paymentMode: "COD",
       onlinePaymentOffer: { enabled: true, percent: 5 },
       totals: { onlineDiscount: 23.25 },
     })).toMatchObject({ active: true, title: "Pay now & save 5%" });
 
     expect(getOnlinePaymentOfferState({
+      paymentMode: "COD",
       onlinePaymentOffer: { enabled: false, percent: 5 },
       totals: { onlineDiscount: 0 },
+    })).toEqual({
+      active: false,
+      percent: 5,
+      title: "Pay full amount now",
+      subtitle: "Pay securely online using UPI or card",
+    });
+
+    expect(getOnlinePaymentOfferState({
+      paymentMode: "Partial Paid",
+      onlinePaymentOffer: { enabled: true, percent: 5 },
+      totals: { onlineDiscount: 23.25 },
     })).toEqual({
       active: false,
       percent: 5,
