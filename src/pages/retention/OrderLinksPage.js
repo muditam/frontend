@@ -148,7 +148,7 @@ export default function OrderLinksPage() {
     try {
       const { data } = await api.patch("/api/order-links/settings/online-discount", { enabled: pendingOfferValue });
       setOfferSetting(data?.setting || null);
-      setOfferNotice(`${pendingOfferValue ? "Enabled" : "Paused"} for newly created and regenerated order links. Existing links are unchanged.`);
+      setOfferNotice(`${pendingOfferValue ? "Enabled" : "Paused"} for newly created COD order links. Existing links are unchanged.`);
       setPendingOfferValue(null);
       await loadLinks();
     } catch (err) {
@@ -176,11 +176,11 @@ export default function OrderLinksPage() {
             <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems={{ sm: "center" }} justifyContent="space-between">
               <Box>
                 <Stack direction="row" spacing={1} alignItems="center">
-                  <Typography sx={{ fontWeight: 800 }}>5% online-payment offer</Typography>
+                  <Typography sx={{ fontWeight: 800 }}>5% prepaid offer for COD links</Typography>
                   <Chip size="small" color={offerSetting.enabled ? "success" : "default"} label={offerSetting.enabled ? "Active" : "Paused"} />
                 </Stack>
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                  Controls the 5% prepayment saving for newly created and regenerated COD and Partial Paid links. Existing links keep their original offer.
+                  Controls the full-prepayment saving only for newly created COD links. Partial Paid and Prepaid links are not affected, and existing links keep their original setting.
                 </Typography>
               </Box>
               <Stack direction="row" spacing={1} alignItems="center">
@@ -189,7 +189,7 @@ export default function OrderLinksPage() {
                   checked={Boolean(offerSetting.enabled)}
                   disabled={offerSaving}
                   onChange={(event) => setPendingOfferValue(event.target.checked)}
-                  inputProps={{ "aria-label": "Toggle 5% online-payment offer" }}
+                  inputProps={{ "aria-label": "Toggle 5% prepaid offer for new COD links" }}
                 />
               </Stack>
             </Stack>
@@ -283,8 +283,8 @@ export default function OrderLinksPage() {
         <DialogContent>
           <Typography color="text.secondary">
             {pendingOfferValue
-              ? "Newly created and regenerated COD and Partial Paid links will include the 5% online-payment discount. Existing links will not change."
-              : "Newly created and regenerated links will not include the 5% claim or discount. Existing links will keep the offer they already have."}
+              ? "Newly created COD links will include the 5% full-prepayment discount. Partial Paid, Prepaid, and existing links will not change."
+              : "Newly created COD links will not include the 5% full-prepayment discount. Partial Paid, Prepaid, and existing links will not change."}
           </Typography>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
