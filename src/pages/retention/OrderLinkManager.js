@@ -21,7 +21,7 @@ import {
   Typography,
 } from "@mui/material";
 import AddLinkIcon from "@mui/icons-material/AddLink";
-import LinkIcon from "@mui/icons-material/Link";
+import ListAltIcon from "@mui/icons-material/ListAlt";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import DeleteIcon from "@mui/icons-material/Delete";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
@@ -177,7 +177,7 @@ export default function OrderLinkManager({ lead }) {
           onClick={() => setLinksOpen(true)}
           sx={{ border: "1px solid #D1DDEB", bgcolor: "#fff", color: "primary.main" }}
         >
-          <LinkIcon fontSize="small" />
+          <ListAltIcon fontSize="small" />
         </IconButton>
       </Tooltip>
 
