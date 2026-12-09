@@ -161,8 +161,7 @@ export function getOnlinePaymentOfferState(link = {}) {
   const totals = safeLink.totals || {};
   const percent = Number(safeLink.onlinePaymentOffer?.percent || totals.onlineDiscountPercent || 0);
   const active = Boolean(
-    safeLink.paymentMode === "COD"
-    && safeLink.onlinePaymentOffer?.enabled
+    safeLink.onlinePaymentOffer?.enabled
     && Number(totals.onlineDiscount || 0) > 0
   );
   return {
@@ -585,7 +584,7 @@ export default function OrderLinkCheckout() {
         "Popular",
         "Fast delivery",
       ],
-      amount: paymentMode === "COD" ? totals.fullOnlineTotal : totals.codTotal,
+      amount: onlineOffer.active ? totals.fullOnlineTotal : totals.codTotal,
     });
   }
   const selected = paymentOptions.some((option) => option.key === selectedPayment) ? selectedPayment : paymentOptions[0]?.key;

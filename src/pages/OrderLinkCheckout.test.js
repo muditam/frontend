@@ -73,6 +73,17 @@ describe("order-link Razorpay verification recovery", () => {
       onlinePaymentOffer: { enabled: true, percent: 5 },
       totals: { onlineDiscount: 23.25 },
     })).toEqual({
+      active: true,
+      percent: 5,
+      title: "Pay now & save 5%",
+      subtitle: "Pay online (UPI / Card) and get priority dispatch",
+    });
+
+    expect(getOnlinePaymentOfferState({
+      paymentMode: "Partial Paid",
+      onlinePaymentOffer: { enabled: false, percent: 5 },
+      totals: { onlineDiscount: 0 },
+    })).toEqual({
       active: false,
       percent: 5,
       title: "Pay full amount now",
