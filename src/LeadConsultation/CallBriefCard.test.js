@@ -48,7 +48,24 @@ test.each(brief.afterCall)("saves the selected outcome: $label", async outcome =
   render(<CallBriefCard brief={{ ...brief, patientId: "customer:1", version: 2 }} onLog={onLog} />);
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: new RegExp(outcome.label, "i") })); });
   await waitFor(() => expect(onLog).toHaveBeenCalledWith(outcome));
-  expect(screen.getByRole("button", { name: /saved/i })).toBeDisabled();
+  const chosen = screen.getByRole("button", { name: new RegExp(outcome.label, "i") });
+  expect(chosen).toHaveAttribute("aria-pressed", "true");
+  expect(chosen).toHaveTextContent(outcome.label);
+  expect(screen.getByRole("img", { name: "Saved" })).toBeInTheDocument();
+});
+
+test("the saved outcome can be changed, and tapping it again does not save twice", async () => {
+  const onLog = jest.fn().mockResolvedValue({});
+  render(<CallBriefCard brief={{ ...brief, patientId: "customer:1", version: 2 }} onLog={onLog} />);
+  const option = index => screen.getByRole("button", { name: new RegExp(brief.afterCall[index].label, "i") });
+  await act(async () => { fireEvent.click(option(0)); });
+  await act(async () => { fireEvent.click(option(0)); });
+  expect(onLog).toHaveBeenCalledTimes(1);
+  await act(async () => { fireEvent.click(option(2)); });
+  expect(onLog).toHaveBeenLastCalledWith(brief.afterCall[2]);
+  expect(option(2)).toHaveAttribute("aria-pressed", "true");
+  expect(option(0)).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getAllByRole("img", { name: "Saved" })).toHaveLength(1);
 });
 
 test("keeps the goal visible when low confidence hides the script", () => {
@@ -190,6 +207,7 @@ test('removes language, stage and call-plan duplicates from otherwise useful his
 test('restores Saved from the server outcome for the current brief', () => {
   const value = { ...brief, version: 3, savedOutcome: { ...brief.afterCall[0], briefVersion: 3 } };
   const card = renderCard(value);
-  expect(card.querySelector('.cb-outcome').textContent).toContain('Saved ✓');
-  expect(card.querySelector('.cb-outcome').disabled).toBe(true);
+  expect(card.querySelector('.cb-outcome').textContent).toContain(brief.afterCall[0].label);
+  expect(card.querySelector('.cb-outcome').getAttribute('aria-pressed')).toBe('true');
+  expect(card.querySelector('.cb-outcome').disabled).toBe(false);
 });

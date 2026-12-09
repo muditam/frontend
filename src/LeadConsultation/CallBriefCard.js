@@ -93,7 +93,7 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
   };
 
   const log = async (outcome, index) => {
-    if (!onLog || saving !== null) return;
+    if (!onLog || saving !== null || saved === index) return;
     setSaving(index);
     setError("");
     try {
@@ -217,11 +217,17 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
               <button
                 type="button"
                 key={i}
-                className={`cb-btn cb-outcome${i === 0 ? " cb-primary" : ""}${saved === i ? " cb-saved" : ""}`}
-                disabled={saving !== null || saved !== null}
+                className={`cb-btn cb-outcome${i === 0 && saved === null ? " cb-primary" : ""}${saved === i ? " cb-saved" : ""}`}
+                disabled={saving !== null}
+                aria-pressed={saved === i}
                 onClick={() => log(a, i)}
               >
-                {saved === i ? "Saved ✓" : saving === i ? "Saving…" : a.label}
+                <span className="cb-outcome-title">
+                  {a.label}
+                  {saving === i
+                    ? <span className="cb-outcome-status">Saving…</span>
+                    : saved === i && <span className="cb-outcome-tick" role="img" aria-label="Saved">✓</span>}
+                </span>
                 <small>{a.leadStatus}{a.followUpOn ? ` · ${shortDate(a.followUpOn)}` : ""}</small>
               </button>
             ))}
