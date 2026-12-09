@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
  Box,
  Typography,
@@ -22,6 +22,9 @@ import LockOutlined from "@mui/icons-material/LockOutlined";
 import EditOutlined from "@mui/icons-material/EditOutlined";
 import axios from "axios";
 import PatientAnalysisPanel from "../../LeadConsultation/PatientAnalysisPanel";
+
+// Same LMS as the rest of the app (local, staging or production), not a fixed address.
+const API_BASE = (process.env.REACT_APP_API_BASE_URL || "https://muditamleads-14f32a10d7f7.herokuapp.com").replace(/\/+$/, "");
 
 
 const pillInputSx = {
@@ -86,6 +89,9 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
 
  const [followups, setFollowups] = useState([createEmptyFollowup()]);
  const [saving, setSaving] = useState(false);
+ // AI entries this page has shown. The server keeps any it adds later, so saving this
+ // page's list cannot erase them before the agent has seen them.
+ const knownAutofillIds = useRef([]);
 
 
  const saveToDB = async (newFollowups) => {
@@ -93,8 +99,8 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
      setSaving(true);
      const cleanFollowups = newFollowups.map(({ key, ...rest }) => rest);
      await axios.post(
-       "https://muditamleads-14f32a10d7f7.herokuapp.com/api/details/save-followups",
-       { contactNumber, followUps: cleanFollowups }
+       `${API_BASE}/api/details/save-followups`,
+       { contactNumber, followUps: cleanFollowups, knownAutofillIds: knownAutofillIds.current }
      );
    } catch (err) {
      console.error("Error saving followups", err);
@@ -135,14 +141,18 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
    const fetchFollowups = async () => {
      try {
        const { data } = await axios.get(
-         `https://muditamleads-14f32a10d7f7.herokuapp.com/api/details/get-details/${contactNumber}`
+         `${API_BASE}/api/details/get-details/${contactNumber}`
        );
        const followUps = data?.followUps || [];
+       knownAutofillIds.current = followUps.map((f) => f?.autofill?.transcriptId).filter(Boolean);
        setFollowups(
          followUps.length
            ? followUps
-               .map((f) => ({ ...f, key: Date.now() + Math.random() }))
+               .map((f) => ({ ...f, currentSugar: f.currentSugar || { fasting: "", pp: "" }, key: Date.now() + Math.random() }))
                .reverse() // latest first
+               // Undated entries (just added) stay on top; dated ones newest first, so an
+               // entry filled from today's call appears as the latest one.
+               .sort((a, b) => (b.date ? 0 : 1) - (a.date ? 0 : 1) || String(b.date || "").localeCompare(String(a.date || "")))
            : [createEmptyFollowup()]
        );
      } catch (err) {
@@ -282,6 +292,17 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
                      border: "1px solid #D4DFEC",
                    }}
                  />
+             )}
+
+
+             {fup.autofill?.source === "ai" && (
+               <Tooltip title="Filled from the patient's call. Please check before relying on it.">
+                 <Chip
+                   size="small"
+                   label="Filled by AI from call"
+                   sx={{ bgcolor: "#EEF2FF", color: "#3730A3", fontWeight: 700, border: "1px solid #C7D2FE" }}
+                 />
+               </Tooltip>
              )}
 
 
