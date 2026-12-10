@@ -38,6 +38,8 @@ function formatDate(value) {
 }
 
 function formatAmount(value) {
+  if (value == null || (typeof value === "string" && !value.trim())) return "—";
+  if (typeof value !== "number" && typeof value !== "string") return "—";
   const amount = Number(value);
   if (!Number.isFinite(amount)) return "—";
   return `₹${amount.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;

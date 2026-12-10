@@ -17,6 +17,7 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  TablePagination,
   Paper,
   InputLabel,
   CircularProgress,
@@ -161,7 +162,7 @@ const RetentionSales = () => {
     )
   ));
 
-  const fetchSales = async ({ cursor = null, filtersToApply = activeFilters, pageIndex = 0 } = {}) => {
+  const fetchSales = async ({ cursor = null, filtersToApply = activeFilters, pageIndex = 0, pageSize = rowsPerPage, resetPagination = false } = {}) => {
     const requestId = ++fetchRequestId.current;
     salesAbortController.current?.abort();
     const controller = new AbortController();
@@ -169,7 +170,7 @@ const RetentionSales = () => {
     setLoading(true);
     try {
       const params = {
-        limit: rowsPerPage,
+        limit: pageSize,
         shipmentMode: "local",
         ...(cursor ? { cursor } : {}),
         ...(loggedInUser?.role === "Retention Agent" ? { orderCreatedBy: loggedInUser.fullName } : {}),
@@ -200,6 +201,8 @@ const RetentionSales = () => {
       setNextCursor(result?.nextCursor || null);
       setHasMore(Boolean(result?.hasMore));
       setCurrentPage(pageIndex);
+      setRowsPerPage(pageSize);
+      if (resetPagination) setPageCursors([null]);
     } catch (error) {
       if (requestId !== fetchRequestId.current || error.code === "ERR_CANCELED") return;
       console.error("Error fetching retention sales:", error.response || error); 
@@ -385,6 +388,12 @@ const RetentionSales = () => {
     const previousPage = currentPage - 1;
     const cursor = pageCursors[previousPage] || null;
     fetchSales({ cursor, filtersToApply: activeFilters, pageIndex: previousPage });
+  };
+
+  const handleRowsPerPageChange = (event) => {
+    const pageSize = Number(event.target.value);
+    if (loading || ![10, 30, 50, 100].includes(pageSize)) return;
+    fetchSales({ cursor: null, pageIndex: 0, pageSize, resetPagination: true });
   };
 
   const currentSales = displayedSales;
@@ -783,7 +792,7 @@ const RetentionSales = () => {
               <TableCell sx={styles.tableHead}>Shipment Status</TableCell>
               <TableCell sx={styles.tableHead}>Order Created By *</TableCell>
               <TableCell sx={styles.tableHead}>Remarks</TableCell>
-              <TableCell sx={{ ...styles.tableHead, position: "sticky", right: 0, zIndex: 3, boxShadow: "-4px 0 6px -4px rgba(0,0,0,0.5)" }}>
+              <TableCell sx={styles.tableHead}>
                 Actions *
               </TableCell>
             </TableRow>
@@ -810,7 +819,10 @@ const RetentionSales = () => {
             currentSales.map((sale) => {
               const fromOrderLink = String(sale.remarks || '').trim().toLowerCase() === 'created through 7-day order link';
               const verificationStatus = fromOrderLink ? 'verified' : sale.verificationStatus;
-              const verificationMessage = fromOrderLink || verificationStatus === 'verified' || sale.verificationMessage === 'Created through the LMS Shopify order flow.'
+              const verificationMessage = fromOrderLink || verificationStatus === 'verified' || [
+                'Created through the LMS Shopify order flow.',
+                'Order ID was not found in the Shopify order index.',
+              ].includes(sale.verificationMessage)
                 ? '' : sale.verificationMessage;
               return (
               <TableRow key={sale._id}>
@@ -967,7 +979,8 @@ const RetentionSales = () => {
                     fullWidth
                   />
                 </TableCell>
-                <TableCell sx={{ position: "sticky", right: 0, zIndex: 1, backgroundColor: "white", boxShadow: "-4px 0 6px -4px rgba(0,0,0,0.5)" }}>
+                <TableCell>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "nowrap" }}>
                   <Button
                     variant="contained"
                     sx={{ backgroundColor: "black", color: "white" }}
@@ -979,10 +992,12 @@ const RetentionSales = () => {
                   </Button>
                   <IconButton
                     color="error"
+                    aria-label={`Delete sale ${sale.orderId || sale.name || "draft"}`}
                     onClick={() => handleDelete(sale._id)}
                   >
                     <Delete />
                   </IconButton>
+                  </Box>
                   {saleErrors[sale._id] && <Typography variant="caption" color="error" sx={{ display: "block", mt: 0.5, minWidth: 150 }}>{saleErrors[sale._id]}</Typography>}
                 </TableCell>
               </TableRow>
@@ -992,17 +1007,30 @@ const RetentionSales = () => {
           </TableBody>
         </Table>
       </TableContainer>
-      <Box sx={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 2, py: 1.5 }}>
-        <Typography variant="body2" color="text.secondary">
-          Page {currentPage + 1} · {displayedSales.length} rows · 50 per page
-        </Typography>
-        <Button variant="outlined" onClick={handlePreviousPage} disabled={currentPage === 0 || loading}>
-          Previous
-        </Button>
-        <Button variant="contained" onClick={handleNextPage} disabled={!hasMore || loading}>
-          Next
-        </Button>
-      </Box>
+      <TablePagination
+        component="div"
+        count={-1}
+        page={currentPage}
+        rowsPerPage={rowsPerPage}
+        rowsPerPageOptions={[10, 30, 50, 100]}
+        onRowsPerPageChange={handleRowsPerPageChange}
+        onPageChange={(_, page) => page > currentPage ? handleNextPage() : handlePreviousPage()}
+        SelectProps={{ disabled: loading }}
+        backIconButtonProps={{ disabled: currentPage === 0 || loading }}
+        nextIconButtonProps={{ disabled: !hasMore || loading }}
+        labelDisplayedRows={() => `Page ${currentPage + 1} · ${displayedSales.filter(sale => !sale._isNew).length} sales`}
+        sx={{
+          mt: 1,
+          borderRadius: 2,
+          border: "1px solid #e7e2d5",
+          backgroundColor: "#fff",
+          boxShadow: "0 8px 18px rgba(17, 24, 39, 0.05)",
+          "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": {
+            color: "#4b5563",
+            fontSize: "0.82rem",
+          },
+        }}
+      />
       <Dialog open={Boolean(deleteConfirm)} onClose={() => setDeleteConfirm(null)}>
         <DialogTitle>Delete this sale?</DialogTitle>
         <DialogContent>

@@ -97,6 +97,7 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
 
  const [followups, setFollowups] = useState([createEmptyFollowup()]);
  const [saving, setSaving] = useState(false);
+ const [saveFailed, setSaveFailed] = useState(false);
  const [uploadingIndex, setUploadingIndex] = useState(null);
  const [reportViewer, setReportViewer] = useState(null);
 
@@ -107,8 +108,10 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
      const cleanFollowups = newFollowups.map(({ key, ...rest }) => rest);
      await axios.post(`${API_BASE}/api/details/save-followups`,
        { contactNumber, followUps: cleanFollowups }, { withCredentials: true });
+     setSaveFailed(false);
      return true;
    } catch (err) {
+     setSaveFailed(true);
      console.error("Error saving followups", err);
      return false;
    } finally {
@@ -180,6 +183,7 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
 
  useEffect(() => {
    if (!contactNumber) return;
+   setSaveFailed(false);
    const fetchFollowups = async () => {
      try {
        const { data } = await axios.get(
@@ -239,9 +243,14 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
          <Chip
            size="small"
            variant="outlined"
-           label={saving ? "Saving…" : "Saved"}
-           sx={{ borderColor: saving ? "#F59E0B" : "#E5E7EB", color: saving ? "#B45309" : "#6B7280" }}
+           label={saving ? "Saving…" : saveFailed ? "Not saved" : "Saved"}
+           sx={{ borderColor: saveFailed ? "#DC2626" : saving ? "#F59E0B" : "#E5E7EB", color: saveFailed ? "#DC2626" : saving ? "#B45309" : "#6B7280" }}
          />
+         {saveFailed && (
+           <Button size="small" onClick={() => saveToDB(followups)} disabled={saving || uploadingIndex !== null}>
+             Retry save
+           </Button>
+         )}
          <Button
            variant="contained"
            onClick={addFollowup}
