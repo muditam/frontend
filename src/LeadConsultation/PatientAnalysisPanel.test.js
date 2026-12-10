@@ -394,7 +394,7 @@ test("an unchanged old brief or a failed saved-result check does not end a pendi
   axios.get.mockImplementation(async url => {
     if (url.includes("/jobs/")) return { data: { job: { status: "queued" } } };
     if (failReads) throw new Error("Temporary read failure");
-    return { data: { brief: { version, hasNewActivity: true }, analysis: null } };
+    return { data: { brief: { version, hasNewActivity: version === 1 }, analysis: null } };
   });
   axios.post.mockResolvedValue({ data: { job: { jobId: "refresh-job" } } });
   render(<PatientAnalysisPanel customerId="123" />);
@@ -443,4 +443,21 @@ test("a brief requested before an outcome was saved does not undo it", async () 
   serverLabel = "Sales done";
   await advancePolls(4);
   expect(screen.getByText("Outcome: Sales done")).toBeTruthy();
+});
+
+test.each(["hasNewActivity", "retryRecommended", "needsRefresh"])("keeps waiting when the newer brief is marked %s", async flag => {
+  let brief = { version: 1, hasNewActivity: true };
+  axios.get.mockImplementation(async url => url.includes("/jobs/")
+    ? { data: { job: { status: "queued" } } }
+    : { data: { brief, analysis: null } });
+  axios.post.mockResolvedValue({ data: { job: { jobId: "refresh-job" } } });
+  render(<PatientAnalysisPanel customerId="123" />);
+  await openPanel();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /refresh call brief/i })); });
+  brief = { version: 2, [flag]: true };
+  await advancePolls(3);
+  expect(screen.getByText(/Queued—waiting for processing/)).toBeTruthy();
+  brief = { version: 3 };
+  await advancePolls(3);
+  expect(screen.queryByText(/Queued—waiting for processing/)).toBeNull();
 });

@@ -425,6 +425,9 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
     const existingJobId = pendingJob(jobs[kind]) ? jobs[kind].jobId : null;
     const updateJob = patch => setJobs(current => ({ ...current, [kind]: { ...current[kind], ...patch } }));
     const isNewResult = saved => Boolean(saved) && (!previous || saved.version !== previous.version || saved.generatedAt !== previous.generatedAt);
+    // A newer result can still be a fallback or miss recent activity. It is shown, but only an
+    // up-to-date one may end the wait for this job.
+    const isFinalResult = saved => isNewResult(saved) && !saved.hasNewActivity && !saved.retryRecommended && !saved.needsRefresh;
     updateJob({ jobId: existingJobId, status: existingJobId ? "queued" : "requesting", background: false, paused: false });
     setBusy(true);
     setError("");
@@ -470,7 +473,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
         if (++polls % SAVED_CHECK_EVERY_POLLS === 0) {
           const saved = await load(signal).catch(() => null);
           if (signal.aborted) return;
-          if (isNewResult(saved)) { updateJob({ status: "completed" }); return; }
+          if (isFinalResult(saved)) { updateJob({ status: "completed" }); return; }
         }
         await waitForPoll(signal);
       }
@@ -481,7 +484,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
       // result before reporting an error, but don't mistake an unchanged old card for success.
       try {
         const saved = await load(signal);
-        if (isNewResult(saved)) { updateJob({ status: "completed" }); return; }
+        if (isFinalResult(saved)) { updateJob({ status: "completed" }); return; }
       } catch (_) { /* Keep the original error if reading the saved result also fails. */ }
       if (!signal.aborted) {
         updateJob({ status: "failed" });
