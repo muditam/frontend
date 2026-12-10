@@ -192,6 +192,14 @@ test('a targeted RTO Management search opens all orders instead of personal orde
   expect(axios.get.mock.calls[0][1].params).toMatchObject({ tab: 'rto', search: '#MA100' });
 });
 
+test('personal empty state describes credited orders instead of order creation', async () => {
+  axios.get.mockResolvedValue({ data: { total: 0, data: [] } });
+  render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><RepunchOrdersPage /></MemoryRouter>);
+
+  expect(await screen.findByText('No RTO orders credited to you match these filters.')).toBeTruthy();
+  expect(screen.queryByText(/created by you/i)).toBeNull();
+});
+
 test.each(['Operations', 'Admin', 'Super Admin', 'Developer', 'Manager'])(
   '%s users see all RTO orders without a personal-orders tab',
   async (role) => {
