@@ -23,14 +23,15 @@ const currentUser = () => {
   try { return JSON.parse(sessionStorage.getItem("user") || "{}"); }
   catch (_) { return {}; }
 };
-const isOperationsUser = (user) => String(user?.role || "").trim().toLowerCase().replace(/[\s_-]+/g, " ") === "operations";
+const normalizeRole = (role) => String(role || "").trim().toLowerCase().replace(/[\s_-]+/g, " ");
+const isRetentionAgent = (user) => normalizeRole(user?.role) === "retention agent";
 
 export default function RepunchOrdersPage() {
   const [searchParams] = useSearchParams();
   const [viewer] = useState(currentUser);
-  const operations = isOperationsUser(viewer);
+  const personalOrdersAvailable = isRetentionAgent(viewer);
   const initialSearch = String(searchParams.get("search") || "").trim();
-  const [tab, setTab] = useState(() => operations || initialSearch ? "rto" : "mine");
+  const [tab, setTab] = useState(() => personalOrdersAvailable && !initialSearch ? "mine" : "rto");
   const [filters, setFilters] = useState({ search: initialSearch, dateFrom: "", dateTo: "", dateField: "order" });
   const [query, setQuery] = useState(filters);
   const [page, setPage] = useState(0);
@@ -85,7 +86,7 @@ export default function RepunchOrdersPage() {
       {notice && <Alert severity="success" onClose={() => setNotice("")} sx={{ mb: 2 }}>{notice}</Alert>}
       {error && <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" onClick={refresh}>Retry</Button>}>{error}</Alert>}
       <Tabs value={tab} onChange={(_, value) => { setTab(value); setPage(0); }} sx={{ mb: 2 }}>
-        {!operations && <Tab value="mine" label="Your Orders" />}
+        {personalOrdersAvailable && <Tab value="mine" label="Your Orders" />}
         <Tab value="rto" label="All RTO Orders" />
         <Tab value="repunched" label="Repunched Orders" />
       </Tabs>

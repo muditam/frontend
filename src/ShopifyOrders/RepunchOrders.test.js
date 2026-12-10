@@ -192,16 +192,19 @@ test('a targeted RTO Management search opens all orders instead of personal orde
   expect(axios.get.mock.calls[0][1].params).toMatchObject({ tab: 'rto', search: '#MA100' });
 });
 
-test('Operations users see all RTO orders without a personal-orders tab', async () => {
-  sessionStorage.setItem('user', JSON.stringify({ fullName: 'Operations User', role: 'Operations' }));
-  axios.get.mockResolvedValue({ data: { total: 1, data: [source] } });
-  render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><RepunchOrdersPage /></MemoryRouter>);
-  await screen.findByText('#MA100');
-  expect(screen.queryByRole('tab', { name: 'Your Orders' })).toBeNull();
-  expect(screen.getByRole('tab', { name: 'All RTO Orders' }).getAttribute('aria-selected')).toBe('true');
-  expect(screen.getByRole('tab', { name: 'Repunched Orders' })).toBeTruthy();
-  expect(axios.get.mock.calls[0][1].params.tab).toBe('rto');
-});
+test.each(['Operations', 'Admin', 'Super Admin', 'Developer', 'Manager'])(
+  '%s users see all RTO orders without a personal-orders tab',
+  async (role) => {
+    sessionStorage.setItem('user', JSON.stringify({ fullName: `${role} User`, role }));
+    axios.get.mockResolvedValue({ data: { total: 1, data: [source] } });
+    render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><RepunchOrdersPage /></MemoryRouter>);
+    await screen.findByText('#MA100');
+    expect(screen.queryByRole('tab', { name: 'Your Orders' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'All RTO Orders' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: 'Repunched Orders' })).toBeTruthy();
+    expect(axios.get.mock.calls[0][1].params.tab).toBe('rto');
+  }
+);
 
 test('prefill uses current sellable catalog prices and flags missing original variants', async () => {
   const store = createRepunchStore(source);
