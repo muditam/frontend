@@ -26,6 +26,10 @@ import PatientAnalysisPanel from "../../LeadConsultation/PatientAnalysisPanel";
 // Same LMS as the rest of the app (local, staging or production), not a fixed address.
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "https://muditamleads-14f32a10d7f7.herokuapp.com").replace(/\/+$/, "");
 
+// When a saved card was written: the call time for AI entries (older calls can be filled later),
+// otherwise the creation time held in its id. Dates are optional and stored order flips on save.
+const writtenAt = (f) =>
+  Date.parse(f.autofill?.callStartedAt) || parseInt(String(f._id || "").slice(0, 8), 16) * 1000 || 0;
 
 const pillInputSx = {
  "& .MuiOutlinedInput-root": {
@@ -149,10 +153,9 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
          followUps.length
            ? followUps
                .map((f) => ({ ...f, currentSugar: f.currentSugar || { fasting: "", pp: "" }, key: Date.now() + Math.random() }))
-               .reverse() // latest first
-               // Undated entries (just added) stay on top; dated ones newest first, so an
-               // entry filled from today's call appears as the latest one.
-               .sort((a, b) => (b.date ? 0 : 1) - (a.date ? 0 : 1) || String(b.date || "").localeCompare(String(a.date || "")))
+               .reverse()
+               // Newest first: the top card is the only editable one.
+               .sort((a, b) => writtenAt(b) - writtenAt(a))
            : [createEmptyFollowup()]
        );
      } catch (err) {
