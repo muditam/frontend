@@ -29,8 +29,9 @@ export default function RepunchOrdersPage() {
   const [searchParams] = useSearchParams();
   const [viewer] = useState(currentUser);
   const operations = isOperationsUser(viewer);
-  const [tab, setTab] = useState(() => operations ? "rto" : "mine");
-  const [filters, setFilters] = useState({ search: searchParams.get("search") || "", dateFrom: "", dateTo: "", dateField: "order" });
+  const initialSearch = String(searchParams.get("search") || "").trim();
+  const [tab, setTab] = useState(() => operations || initialSearch ? "rto" : "mine");
+  const [filters, setFilters] = useState({ search: initialSearch, dateFrom: "", dateTo: "", dateField: "order" });
   const [query, setQuery] = useState(filters);
   const [page, setPage] = useState(0);
   const [limit, setLimit] = useState(20);

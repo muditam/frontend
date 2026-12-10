@@ -175,6 +175,23 @@ test('RTO and repunched tabs show source/replacement links and prevent duplicate
   expect(screen.getByText('₹1.00')).toBeTruthy();
 });
 
+test('a targeted RTO Management search opens all orders instead of personal orders', async () => {
+  axios.get.mockResolvedValue({ data: { total: 1, data: [source] } });
+  render(
+    <MemoryRouter
+      initialEntries={['/operations/repunch-order?search=%23MA100']}
+      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+    >
+      <RepunchOrdersPage />
+    </MemoryRouter>
+  );
+
+  await screen.findByText('#MA100');
+  expect(screen.getByRole('tab', { name: 'All RTO Orders' }).getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByRole('tab', { name: 'Your Orders' }).getAttribute('aria-selected')).toBe('false');
+  expect(axios.get.mock.calls[0][1].params).toMatchObject({ tab: 'rto', search: '#MA100' });
+});
+
 test('Operations users see all RTO orders without a personal-orders tab', async () => {
   sessionStorage.setItem('user', JSON.stringify({ fullName: 'Operations User', role: 'Operations' }));
   axios.get.mockResolvedValue({ data: { total: 1, data: [source] } });
