@@ -461,3 +461,21 @@ test.each(["hasNewActivity", "retryRecommended", "needsRefresh"])("keeps waiting
   await advancePolls(3);
   expect(screen.queryByText(/Queued—waiting for processing/)).toBeNull();
 });
+
+test("a failed status check shows no error when a newer fallback brief was saved", async () => {
+  let brief = { version: 1, hasNewActivity: true };
+  axios.get.mockImplementation(async url => {
+    if (url.includes("/jobs/")) {
+      brief = { version: 2, retryRecommended: true };
+      throw Object.assign(new Error("Network Error"), { response: { data: { message: "job_not_found" } } });
+    }
+    return { data: { brief, analysis: null } };
+  });
+  axios.post.mockResolvedValue({ data: { job: { jobId: "refresh-job" } } });
+  render(<PatientAnalysisPanel customerId="123" />);
+  await openPanel();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /refresh call brief/i })); });
+  await advancePolls(1);
+  expect(screen.queryByText("job_not_found")).toBeNull();
+  expect(screen.queryByText(/Call brief:/)).toBeNull();
+});

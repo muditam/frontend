@@ -482,9 +482,11 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
       if (signal.aborted) return;
       // A job can finish after its status request fails, or be pruned from Redis. Check the saved
       // result before reporting an error, but don't mistake an unchanged old card for success.
+      // Any newer card counts here, flagged or not: checking stops either way, so an error beside
+      // a freshly saved fallback card would only mislead.
       try {
         const saved = await load(signal);
-        if (isFinalResult(saved)) { updateJob({ status: "completed" }); return; }
+        if (isNewResult(saved)) { updateJob({ status: "completed" }); return; }
       } catch (_) { /* Keep the original error if reading the saved result also fails. */ }
       if (!signal.aborted) {
         updateJob({ status: "failed" });
