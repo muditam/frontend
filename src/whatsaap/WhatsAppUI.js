@@ -182,15 +182,22 @@ function customerPhoneFromMsg(msg) {
 function sameCustomer(msg, p10) { return phone10(customerPhoneFromMsg(msg)) === p10; }
 function mergeConversationLists(existing = [], incoming = []) {
   const byPhone = new Map();
-  for (const chat of existing || []) {
+  for (const chat of [...(existing || []), ...(incoming || [])]) {
     const key = phone10(chat?.phone) || String(chat?._id || "");
     if (!key) continue;
-    byPhone.set(key, chat);
-  }
-  for (const chat of incoming || []) {
-    const key = phone10(chat?.phone) || String(chat?._id || "");
-    if (!key) continue;
-    byPhone.set(key, { ...(byPhone.get(key) || {}), ...chat });
+    const current = byPhone.get(key);
+    if (!current) {
+      byPhone.set(key, chat);
+      continue;
+    }
+    const currentTime = new Date(current?.lastMessageAt || 0).getTime() || 0;
+    const candidateTime = new Date(chat?.lastMessageAt || 0).getTime() || 0;
+    if (candidateTime > currentTime) {
+      byPhone.delete(key);
+      byPhone.set(key, { ...current, ...chat });
+    } else {
+      byPhone.set(key, { ...chat, ...current });
+    }
   }
   return Array.from(byPhone.values());
 }
@@ -1040,6 +1047,19 @@ export default function WhatsAppUI() {
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [oldestCursor, setOldestCursor] = useState("");
   const [favoritePhones, setFavoritePhones] = useState({});
+  const [favoritesRevision, setFavoritesRevision] = useState(0);
+  const conversationRequestRef = useRef(0);
+  const refreshFavoriteConversations = useCallback(() => {
+    // Counts are scoped by the server, not the number of locally saved phones.
+    // Invalidate pre-migration reads before requesting the updated list/counts.
+    conversationRequestRef.current += 1;
+    setFavoritesRevision((value) => value + 1);
+  }, []);
+  const [favoriteSaving, setFavoriteSaving] = useState(false);
+  const favoriteSavingRef = useRef(false);
+  const favoritesTouchedRef = useRef(false);
+  const favoritesInitializedRef = useRef(false);
+  const favoriteSyncRef = useRef(Promise.resolve());
   const [cartOpen, setCartOpen] = useState(false);
   const [notesAnchorEl, setNotesAnchorEl] = useState(null);
   const [noteDraft, setNoteDraft] = useState("");
@@ -1278,14 +1298,73 @@ export default function WhatsAppUI() {
   ]);
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(favoritesStorageKey);
-      const parsed = raw ? JSON.parse(raw) : {};
-      setFavoritePhones(parsed && typeof parsed === "object" ? parsed : {});
-    } catch {
-      setFavoritePhones({});
-    }
-  }, [favoritesStorageKey]);
+    let cancelled = false;
+    favoritesTouchedRef.current = false;
+    favoritesInitializedRef.current = false;
+
+    const readCachedFavorites = () => {
+      try {
+        const raw = localStorage.getItem(favoritesStorageKey);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === "object" ? parsed : {};
+      } catch {
+        return {};
+      }
+    };
+    const toFavoriteMap = (phones = []) => Object.fromEntries(
+      Array.from(new Set(
+        (Array.isArray(phones) ? phones : [])
+          .slice(0, 1000)
+          .map((value) => phone10(value))
+          .filter((value) => value.length === 10)
+      )).slice(0, 1000).map((value) => [value, true])
+    );
+    const cached = toFavoriteMap(Object.keys(readCachedFavorites()));
+    setFavoritePhones(cached);
+    try { localStorage.setItem(favoritesStorageKey, JSON.stringify(cached)); } catch {}
+
+    (async () => {
+      try {
+        const result = await api("/api/whatsapp/favorites");
+        if (cancelled) return;
+
+        let serverPhones = Array.isArray(result?.favoritePhones) ? result.favoritePhones : [];
+        if (!result?.initialized) {
+          // Re-read storage after the GET: a favourite may have changed while
+          // the request was in flight. The endpoint merges instead of replacing.
+          let latestCached = {};
+          try {
+            const raw = localStorage.getItem(favoritesStorageKey);
+            const parsed = raw ? JSON.parse(raw) : {};
+            latestCached = parsed && typeof parsed === "object" ? parsed : {};
+          } catch {}
+          const cachedPhones = Object.keys(latestCached).slice(0, 1000).map((value) => phone10(value)).filter((value) => value.length === 10);
+          if (cachedPhones.length) {
+            favoriteSyncRef.current = favoriteSyncRef.current
+              .catch(() => {})
+              .then(() => api("/api/whatsapp/favorites/migrate", {
+                method: "POST",
+                body: JSON.stringify({ favoritePhones: cachedPhones }),
+              }));
+            const migrated = await favoriteSyncRef.current;
+            if (cancelled) return;
+            refreshFavoriteConversations();
+            serverPhones = Array.isArray(migrated?.favoritePhones) ? migrated.favoritePhones : cachedPhones;
+          }
+        }
+
+        favoritesInitializedRef.current = true;
+        if (cancelled || favoritesTouchedRef.current) return;
+        const next = toFavoriteMap(serverPhones);
+        setFavoritePhones(next);
+        try { localStorage.setItem(favoritesStorageKey, JSON.stringify(next)); } catch {}
+      } catch {
+        // Keep the browser cache available during a rolling backend deployment.
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [favoritesStorageKey, refreshFavoriteConversations]);
 
   const persistFavorites = useCallback(
     (next) => {
@@ -1303,15 +1382,69 @@ export default function WhatsAppUI() {
   );
 
   const toggleFavourite = useCallback(
-    (phoneAny = "") => {
+    async (phoneAny = "") => {
       const p10 = phone10(phoneAny);
-      if (!p10) return;
-      const next = { ...favoritePhones };
-      if (next[p10]) delete next[p10];
-      else next[p10] = true;
-      persistFavorites(next);
+      if (!p10 || favoriteSavingRef.current) return;
+      const favourite = !Boolean(favoritePhones[p10]);
+      if (favourite && Object.keys(favoritePhones).length >= 1000) {
+        showToast("A maximum of 1,000 favourites is allowed", "error");
+        return;
+      }
+      favoriteSavingRef.current = true;
+      setFavoriteSaving(true);
+      favoritesTouchedRef.current = true;
+      const localFavoritePhones = new Set(Object.keys(favoritePhones).map((value) => phone10(value)).filter(Boolean));
+      if (favourite) localFavoritePhones.add(p10);
+      else localFavoritePhones.delete(p10);
+      try {
+        favoriteSyncRef.current = favoriteSyncRef.current
+          .catch(() => {})
+          .then(async () => {
+            if (!favoritesInitializedRef.current) {
+              await api("/api/whatsapp/favorites/migrate", {
+                method: "POST",
+                body: JSON.stringify({ favoritePhones: Array.from(localFavoritePhones) }),
+              });
+              favoritesInitializedRef.current = true;
+            }
+            return api(`/api/whatsapp/favorites/${encodeURIComponent(p10)}`, {
+              method: "PATCH",
+              body: JSON.stringify({ favourite }),
+            });
+          });
+        const saved = await favoriteSyncRef.current;
+        const next = Object.fromEntries(
+          (Array.isArray(saved?.favoritePhones) ? saved.favoritePhones : [])
+            .map((value) => phone10(value)).filter(Boolean).map((value) => [value, true])
+        );
+        favoritesInitializedRef.current = true;
+        persistFavorites(next);
+        refreshFavoriteConversations();
+      } catch (error) {
+        let reconciled = false;
+        try {
+          const latest = await api("/api/whatsapp/favorites");
+          if (latest?.initialized && Array.isArray(latest.favoritePhones)) {
+            const next = Object.fromEntries(
+              latest.favoritePhones.map((value) => phone10(value)).filter(Boolean).map((value) => [value, true])
+            );
+            favoritesInitializedRef.current = true;
+            persistFavorites(next);
+            reconciled = true;
+          }
+        } catch {}
+        refreshFavoriteConversations();
+        showToast(error?.status === 409
+          ? error.message
+          : reconciled
+            ? "Favourite sync failed. The saved server state has been restored; please retry."
+            : "Favourite could not be synced. Your previous saved state was kept; please retry.", "error");
+      } finally {
+        favoriteSavingRef.current = false;
+        setFavoriteSaving(false);
+      }
     },
-    [favoritePhones, persistFavorites]
+    [favoritePhones, persistFavorites, refreshFavoriteConversations, showToast]
   );
 
   const activeConversation = useMemo(() => {
@@ -1409,11 +1542,6 @@ export default function WhatsAppUI() {
     }
   }, [showToast, ticketForm]);
 
-  const favoritePhoneList = useMemo(
-    () => Object.keys(favoritePhones || {}).map((value) => phone10(value)).filter(Boolean),
-    [favoritePhones]
-  );
-  const favoritePhoneCsv = useMemo(() => favoritePhoneList.join(","), [favoritePhoneList]);
   const debouncedSearch = useDebouncedValue(search, 250);
 
   const attachmentPreviewMsg = useMemo(() => {
@@ -1536,6 +1664,7 @@ export default function WhatsAppUI() {
     selectPhone = null,
     { silent = false, append = false, cursor = "" } = {}
   ) => {
+    const requestId = ++conversationRequestRef.current;
     if (append) {
       setLoadingMoreChats(true);
     } else if (!silent) {
@@ -1559,9 +1688,6 @@ export default function WhatsAppUI() {
       if (chatStatusFilter && chatStatusFilter !== "all") {
         params.set("chatStatus", chatStatusFilter);
       }
-      if (favoritePhoneCsv) {
-        params.set("favoritePhones", favoritePhoneCsv);
-      }
       if (chatDateFilter) {
         const start = new Date(`${chatDateFilter}T00:00:00`);
         const end = new Date(`${chatDateFilter}T23:59:59.999`);
@@ -1579,6 +1705,7 @@ export default function WhatsAppUI() {
         (await api(
           `/api/whatsapp/conversations?${params.toString()}`
         )) || [];
+      if (requestId !== conversationRequestRef.current) return;
 
       const serverList = Array.isArray(data)
         ? data
@@ -1596,7 +1723,7 @@ export default function WhatsAppUI() {
         return c;
       });
 
-      setConversations((prev) => (append ? mergeConversationLists(prev, list) : list));
+      setConversations((prev) => mergeConversationLists(append ? prev : [], list));
       setHasMoreChats(Boolean(data?.hasMore));
       setConversationCursor(String(data?.nextCursor || ""));
       if (data?.counts) {
@@ -1618,14 +1745,13 @@ export default function WhatsAppUI() {
         setActiveChat({ phone: digitsOnly(selectPhone) });
       }
     } catch (e) {
-      if (!silent) {
+      if (requestId === conversationRequestRef.current && !silent) {
         showToast(e.message || "Failed to load conversations", "error");
       }
     } finally {
-      if (append) {
+      if (requestId === conversationRequestRef.current) {
         setLoadingMoreChats(false);
-      } else if (!silent) {
-        setLoadingChats(false);
+        if (!silent || !append) setLoadingChats(false);
       }
     }
   }, [
@@ -1636,7 +1762,6 @@ export default function WhatsAppUI() {
     chatTab,
     chatSortOrder,
     debouncedSearch,
-    favoritePhoneCsv,
     getWhatsAppAccessPayload,
     showToast,
   ]);
@@ -1855,7 +1980,10 @@ export default function WhatsAppUI() {
     }
   }, [getWhatsAppAccessPayload, refreshConversations, showToast]);
 
-  useEffect(() => { refreshConversations(null, { silent: false }); }, [refreshConversations]);
+  useEffect(() => {
+    refreshConversations(null, { silent: false });
+    return () => { conversationRequestRef.current += 1; };
+  }, [favoritesRevision, refreshConversations]);
   useEffect(() => { fetchTemplates(); }, [fetchTemplates]);
 
   useEffect(() => {
@@ -3328,16 +3456,23 @@ export default function WhatsAppUI() {
                             {displayName}
                           </Typography>
                           <Stack direction="row" spacing={0.25} alignItems="center" sx={{ flexShrink: 0 }}>
-                            <IconButton
-                              size="small"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleFavourite(chat.phone);
-                              }}
-                              sx={{ p: 0.25, color: fav ? "#f59e0b" : "#98a2b3" }}
-                            >
-                              {fav ? <StarIcon sx={{ fontSize: 16 }} /> : <StarBorderIcon sx={{ fontSize: 16 }} />}
-                            </IconButton>
+                            <Tooltip title={fav ? "Remove favourite" : "Mark favourite"}>
+                              <span>
+                                <IconButton
+                                  size="small"
+                                  aria-disabled={favoriteSaving}
+                                  aria-busy={favoriteSaving}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleFavourite(chat.phone);
+                                  }}
+                                  sx={{ p: 0.25, color: fav ? "#f59e0b" : "#98a2b3",
+                                    ...(favoriteSaving ? { cursor: "wait", opacity: 0.6 } : {}) }}
+                                >
+                                  {fav ? <StarIcon sx={{ fontSize: 16 }} /> : <StarBorderIcon sx={{ fontSize: 16 }} />}
+                                </IconButton>
+                              </span>
+                            </Tooltip>
                             <Typography sx={{ fontSize: 11, color: unread > 0 ? "#128C7E" : LIGHT.subtext, whiteSpace: "nowrap" }}>
                               {formatLastActive(chat.lastMessageAt)}
                             </Typography>
@@ -3839,26 +3974,31 @@ export default function WhatsAppUI() {
                   </IconButton>
                 </Tooltip>
                 <Tooltip title={activeIsFavourite ? "Remove favourite" : "Mark favourite"}>
-                  <IconButton
-                    onClick={() => toggleFavourite(activeChat?.phone || activeP10)}
-                    sx={{
-                      width: 34,
-                      height: 34,
-                      bgcolor: "#fff",
-                      border: `1px solid ${LIGHT.border}`,
-                      color: activeIsFavourite ? "#f59e0b" : LIGHT.subtext,
-                      "&:hover": {
-                        bgcolor: "#f8fafc",
-                        color: activeIsFavourite ? "#d97706" : LIGHT.text,
-                      },
-                    }}
-                  >
-                    {activeIsFavourite ? (
-                      <StarIcon sx={{ fontSize: 19 }} />
-                    ) : (
-                      <StarBorderIcon sx={{ fontSize: 19 }} />
-                    )}
-                  </IconButton>
+                  <span>
+                    <IconButton
+                      aria-disabled={favoriteSaving}
+                      aria-busy={favoriteSaving}
+                      onClick={() => toggleFavourite(activeChat?.phone || activeP10)}
+                      sx={{
+                        width: 34,
+                        height: 34,
+                        bgcolor: "#fff",
+                        border: `1px solid ${LIGHT.border}`,
+                        color: activeIsFavourite ? "#f59e0b" : LIGHT.subtext,
+                        ...(favoriteSaving ? { cursor: "wait", opacity: 0.6 } : {}),
+                        "&:hover": {
+                          bgcolor: "#f8fafc",
+                          color: activeIsFavourite ? "#d97706" : LIGHT.text,
+                        },
+                      }}
+                    >
+                      {activeIsFavourite ? (
+                        <StarIcon sx={{ fontSize: 19 }} />
+                      ) : (
+                        <StarBorderIcon sx={{ fontSize: 19 }} />
+                      )}
+                    </IconButton>
+                  </span>
                 </Tooltip>
               </Stack>
 	            </Box>

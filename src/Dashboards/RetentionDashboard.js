@@ -286,6 +286,9 @@ const RetentionAgentDashboard = () => {
  const [summaryError, setSummaryError] = useState("");
  const summaryLoadedRef = useRef(false);
  const [shipmentSummary, setShipmentSummary] = useState([]);
+ const [shipmentSummaryError, setShipmentSummaryError] = useState("");
+ const shipmentRangeRef = useRef(null);
+ const shipmentRequestRef = useRef(0);
 
 
  const [reachoutLogsCount, setReachoutLogsCount] = useState(0);
@@ -379,25 +382,41 @@ const RetentionAgentDashboard = () => {
  }, []);
 
 
- const fetchShipmentSummary = useCallback(async (agentName, startDate, endDate) => {
+ const fetchShipmentSummary = useCallback(async (agentName, startDate, endDate, { force = false } = {}) => {
+   const requestId = ++shipmentRequestRef.current;
+   shipmentRangeRef.current = { agentName, startDate, endDate };
+   setShipmentSummaryError("");
+   setShipmentSummary([]);
    setLoadingShipment(true);
    try {
-     const data = await getCachedData(
-       `retention-agent:shipment:${agentName}:${startDate}:${endDate}`,
-       async () => {
-         const response = await axios.get(`${API_BASE}/api/shipment-summary`, {
-           params: { agentName, startDate, endDate },
-         });
-         return response?.data;
-       },
+     const load = async () => {
+       const response = await axios.get(`${API_BASE}/api/retention-sales/shipment-summary/agent`, {
+         params: { agentName, startDate, endDate },
+       });
+       return (Array.isArray(response?.data) ? response.data : []).map((row) => ({
+         label: row?.category || row?.label || "Not Available",
+         count: Number(row?.count || 0),
+         amount: Number(row?.totalAmount ?? row?.amount ?? 0),
+         percentage: row?.percentage || "0.00",
+       }));
+     };
+     const data = force ? await load() : await getCachedData(
+       `retention-agent:shipment:shiptrack-v1:${agentName}:${startDate}:${endDate}`,
+       load,
        DASHBOARD_CACHE_TTL_MS
      );
-     setShipmentSummary(Array.isArray(data) ? data : []);
+     if (shipmentRequestRef.current === requestId) {
+       setShipmentSummary(Array.isArray(data) ? data : []);
+     }
    } catch (error) {
+     if (shipmentRequestRef.current !== requestId) return;
      console.error("Error fetching shipment data:", error);
+     setShipmentSummaryError(error.response?.status === 503
+       ? "ShipTrack is unavailable right now. Retry to reload shipment data."
+       : "Shipment data could not be loaded. Retry to try again.");
      setShipmentSummary([]);
    } finally {
-     setLoadingShipment(false);
+     if (shipmentRequestRef.current === requestId) setLoadingShipment(false);
    }
  }, []);
 
@@ -647,8 +666,8 @@ const RetentionAgentDashboard = () => {
  );
 
 
- const deliveredShipmentRow = shipmentSummary.find((row) =>
-   String(row?.label || "").toLowerCase().includes("deliver")
+ const deliveredShipmentRow = shipmentSummary.find(
+   (row) => String(row?.label || "").trim().toLowerCase() === "delivered"
  );
  const deliveredShipmentCount = Number(deliveredShipmentRow?.count || 0);
 
@@ -946,6 +965,20 @@ const RetentionAgentDashboard = () => {
                  <tr>
                    <td colSpan={4} className="rd-empty">
                      Loading shipment summary...
+                   </td>
+                 </tr>
+               ) : shipmentSummaryError ? (
+                 <tr>
+                   <td colSpan={4} className="rd-empty">
+                     {shipmentSummaryError}{" "}
+                     <button
+                       type="button"
+                       disabled={loadingShipment}
+                       onClick={() => {
+                         const range = shipmentRangeRef.current;
+                         if (range) void fetchShipmentSummary(range.agentName, range.startDate, range.endDate, { force: true });
+                       }}
+                     >{loadingShipment ? "Retrying…" : "Retry"}</button>
                    </td>
                  </tr>
                ) : shipmentSummary.length > 0 ? (

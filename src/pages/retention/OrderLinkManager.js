@@ -21,6 +21,7 @@ import {
   Typography,
 } from "@mui/material";
 import AddLinkIcon from "@mui/icons-material/AddLink";
+import ListAltIcon from "@mui/icons-material/ListAlt";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import DeleteIcon from "@mui/icons-material/Delete";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
@@ -169,9 +170,16 @@ export default function OrderLinkManager({ lead }) {
           <AddLinkIcon fontSize="small" />
         </IconButton>
       </Tooltip>
-      <Button size="small" variant="outlined" onClick={() => setLinksOpen(true)} sx={{ ml: 1, borderRadius: "10px", textTransform: "none" }}>
-        My Order Links
-      </Button>
+      <Tooltip title="My Order Links">
+        <IconButton
+          size="small"
+          aria-label="My Order Links"
+          onClick={() => setLinksOpen(true)}
+          sx={{ border: "1px solid #D1DDEB", bgcolor: "#fff", color: "primary.main" }}
+        >
+          <ListAltIcon fontSize="small" />
+        </IconButton>
+      </Tooltip>
 
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="md" fullWidth>
         <DialogTitle>Create Order Link</DialogTitle>
