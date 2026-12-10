@@ -34,6 +34,7 @@ const FEATURE_ENABLED = String(process.env.REACT_APP_PATIENT_ANALYSIS_ENABLED ||
 
 const POLL_LIMIT_MS = 5 * 60 * 1000;
 const FOREGROUND_LIMIT_MS = 30 * 1000;
+const SAVED_CHECK_EVERY_POLLS = 3;
 const pendingJob = job => job && ["queued", "waiting", "prioritized", "paused", "waiting-children", "delayed", "active", "summarizing", "requesting"].includes(job.status);
 function waitForPoll(signal) {
   return new Promise((resolve, reject) => {
@@ -263,6 +264,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
   const detailsRecordId = customerId || patientId.split(":").slice(1).join(":");
   const currentPatient = useRef(patientId);
   currentPatient.current = patientId;
+  const lastSave = useRef({ count: 0 });
 
   const stopPolling = useCallback(() => {
     controllers.current.forEach(controller => controller.abort());
@@ -282,12 +284,19 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
 
   const loadBrief = useCallback(async (signal) => {
     if (!patientId) return;
+    const savesBefore = lastSave.current.count;
     const { data } = await api.get(`/api/call-briefs/${encodeURIComponent(patientId)}`, { signal });
+    let next = data?.brief || null;
+    // An outcome saved while this request was in flight is newer than the reply.
+    const save = lastSave.current;
+    if (next && save.count > savesBefore && save.patientId === patientId && save.version === next.version) {
+      next = { ...next, savedOutcome: save.outcome };
+    }
     if (!signal?.aborted && currentPatient.current === patientId) {
-      setBrief(data?.brief || null);
+      setBrief(next);
       receivePipeline("brief", data?.pipelineStatus);
     }
-    return data?.brief || null;
+    return next;
   }, [patientId, receivePipeline]);
 
   useEffect(() => {
@@ -422,6 +431,10 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
       : `/api/v1/patients/${encodeURIComponent(patientId)}/analysis`;
     const existingJobId = pendingJob(jobs[kind]) ? jobs[kind].jobId : null;
     const updateJob = patch => setJobs(current => ({ ...current, [kind]: { ...current[kind], ...patch } }));
+    const isNewResult = saved => Boolean(saved) && (!previous || saved.version !== previous.version || saved.generatedAt !== previous.generatedAt);
+    // A newer result can still be a fallback or miss recent activity. It is shown, but only an
+    // up-to-date one may end the wait for this job.
+    const isFinalResult = saved => isNewResult(saved) && !saved.hasNewActivity && !saved.retryRecommended && !saved.needsRefresh;
     updateJob({ jobId: existingJobId, status: existingJobId ? "queued" : "requesting", background: false, paused: false });
     setBusy(true);
     setError("");
@@ -445,6 +458,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
       if (!jobId) throw new Error("Generation job was not created. Please try again.");
       updateJob({ jobId, status: "queued" });
       const deadline = Date.now() + POLL_LIMIT_MS;
+      let polls = 0;
       while (!signal.aborted && Date.now() < deadline) {
         const response = await api.get(`${base}/jobs/${encodeURIComponent(jobId)}`, { signal });
         if (signal.aborted) return;
@@ -461,6 +475,13 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
           return;
         }
         if (state === "failed") throw new Error(currentJob?.errorMessage || currentJob?.failedReason || "Generation failed");
+        // The result can be saved while this job still reads as pending, for example when another
+        // run produced it and this one is waiting to retry. A failed check is retried later.
+        if (++polls % SAVED_CHECK_EVERY_POLLS === 0) {
+          const saved = await load(signal).catch(() => null);
+          if (signal.aborted) return;
+          if (isFinalResult(saved)) { updateJob({ status: "completed" }); return; }
+        }
         await waitForPoll(signal);
       }
       if (!signal.aborted) updateJob({ background: true, paused: true });
@@ -468,9 +489,11 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
       if (signal.aborted) return;
       // A job can finish after its status request fails, or be pruned from Redis. Check the saved
       // result before reporting an error, but don't mistake an unchanged old card for success.
+      // Any newer card counts here, flagged or not: checking stops either way, so an error beside
+      // a freshly saved fallback card would only mislead.
       try {
         const saved = await load(signal);
-        if (saved && (!previous || saved.version !== previous.version || saved.generatedAt !== previous.generatedAt)) { updateJob({ status: "completed" }); return; }
+        if (isNewResult(saved)) { updateJob({ status: "completed" }); return; }
       } catch (_) { /* Keep the original error if reading the saved result also fails. */ }
       if (!signal.aborted) {
         updateJob({ status: "failed" });
@@ -514,6 +537,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
     setError("");
     try {
       const { data } = await api.post(`/api/call-briefs/${encodeURIComponent(patientId)}/outcome`, { ...outcome, briefVersion: brief?.version });
+      lastSave.current = { count: lastSave.current.count + 1, patientId, version: brief?.version, outcome: data.outcome };
       setBrief(current => current && current.version === brief?.version ? { ...current, savedOutcome: data.outcome } : current);
       return data.outcome;
     } catch (requestError) {
