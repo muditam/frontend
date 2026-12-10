@@ -293,7 +293,17 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
       withCredentials: true,
       signal: controller.signal,
     }).then(({ data }) => {
-      if (!controller.signal.aborted) dispatch(setTrustedCustomerIdentity(data));
+      if (controller.signal.aborted) return;
+      dispatch(setTrustedCustomerIdentity(data));
+      if (["COD", "Prepaid", "Partial Paid"].includes(data?.paymentMethod)) {
+        dispatch(setPaymentMethod(data.paymentMethod));
+      }
+      const originalDiscount = Number(data?.appliedDiscount);
+      if (Number.isFinite(originalDiscount) && originalDiscount >= 0) {
+        dispatch(setDiscountType("amount"));
+        dispatch(setDiscountValue(originalDiscount > 0 ? String(originalDiscount) : ""));
+        dispatch(setAppliedDiscount(originalDiscount));
+      }
     }).catch((error) => {
       if (!controller.signal.aborted) setRepunchError(error.response?.data?.message || "Unable to verify the original Shopify customer.");
     }).finally(() => {
