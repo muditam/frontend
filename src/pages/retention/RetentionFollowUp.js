@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
  Box,
  Typography,
@@ -23,6 +23,13 @@ import EditOutlined from "@mui/icons-material/EditOutlined";
 import axios from "axios";
 import PatientAnalysisPanel from "../../LeadConsultation/PatientAnalysisPanel";
 
+// Same LMS as the rest of the app (local, staging or production), not a fixed address.
+const API_BASE = (process.env.REACT_APP_API_BASE_URL || "https://muditamleads-14f32a10d7f7.herokuapp.com").replace(/\/+$/, "");
+
+// When a saved card was written: the call time for AI entries (older calls can be filled later),
+// otherwise the creation time held in its id. Dates are optional and stored order flips on save.
+const writtenAt = (f) =>
+  Date.parse(f.autofill?.callStartedAt) || parseInt(String(f._id || "").slice(0, 8), 16) * 1000 || 0;
 
 const pillInputSx = {
  "& .MuiOutlinedInput-root": {
@@ -86,6 +93,9 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
 
  const [followups, setFollowups] = useState([createEmptyFollowup()]);
  const [saving, setSaving] = useState(false);
+ // AI entries this page has shown. The server keeps any it adds later, so saving this
+ // page's list cannot erase them before the agent has seen them.
+ const knownAutofillIds = useRef([]);
 
 
  const saveToDB = async (newFollowups) => {
@@ -93,8 +103,8 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
      setSaving(true);
      const cleanFollowups = newFollowups.map(({ key, ...rest }) => rest);
      await axios.post(
-       "https://muditamleads-14f32a10d7f7.herokuapp.com/api/details/save-followups",
-       { contactNumber, followUps: cleanFollowups }
+       `${API_BASE}/api/details/save-followups`,
+       { contactNumber, followUps: cleanFollowups, knownAutofillIds: knownAutofillIds.current }
      );
    } catch (err) {
      console.error("Error saving followups", err);
@@ -135,14 +145,17 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
    const fetchFollowups = async () => {
      try {
        const { data } = await axios.get(
-         `https://muditamleads-14f32a10d7f7.herokuapp.com/api/details/get-details/${contactNumber}`
+         `${API_BASE}/api/details/get-details/${contactNumber}`
        );
        const followUps = data?.followUps || [];
+       knownAutofillIds.current = followUps.map((f) => f?.autofill?.transcriptId).filter(Boolean);
        setFollowups(
          followUps.length
            ? followUps
-               .map((f) => ({ ...f, key: Date.now() + Math.random() }))
-               .reverse() // latest first
+               .map((f) => ({ ...f, currentSugar: f.currentSugar || { fasting: "", pp: "" }, key: Date.now() + Math.random() }))
+               .reverse()
+               // Newest first: the top card is the only editable one.
+               .sort((a, b) => writtenAt(b) - writtenAt(a))
            : [createEmptyFollowup()]
        );
      } catch (err) {
@@ -216,7 +229,10 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
 
      {followups.map((fup, index) => {
        const followupNumber = followups.length - index;
-       const isLatest = index === 0; // newest at top is editable
+       // The agent's newest card is editable. AI cards always are, so a wrong reading can be fixed
+       // or removed, and they never lock the agent's own card.
+       const isAi = fup.autofill?.source === "ai";
+       const isLatest = isAi || index === followups.findIndex((f) => f.autofill?.source !== "ai");
        const isOldest = followupNumber === 1; // Followup-1 at the bottom (oldest)
        const disabled = !isLatest;
 
@@ -285,9 +301,20 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
              )}
 
 
+             {fup.autofill?.source === "ai" && (
+               <Tooltip title="Filled from the patient's call. Please check before relying on it.">
+                 <Chip
+                   size="small"
+                   label="Filled by AI from call"
+                   sx={{ bgcolor: "#EEF2FF", color: "#3730A3", fontWeight: 700, border: "1px solid #C7D2FE" }}
+                 />
+               </Tooltip>
+             )}
+
+
              <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 1 }}>
-               {!isOldest && isLatest && (
-                 <Tooltip title="Delete latest follow-up">
+               {(isAi || (!isOldest && isLatest)) && (
+                 <Tooltip title="Delete follow-up">
                    <IconButton
                      onClick={() => removeFollowup(index)}
                      size="small"

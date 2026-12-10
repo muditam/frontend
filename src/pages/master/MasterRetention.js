@@ -731,7 +731,9 @@ export default function RetentionTable() {
                   <Stack direction="column" spacing={1} mt={1}>
                     {leads[selectedIdx].followUps.map((fu, i) => (
                       <Box key={i} sx={{ border: "1px solid #eee", p: 1, borderRadius: 1 }}>
-                        {Object.entries(fu).map(([k, v]) => (
+                        {/* The id and the AI evidence (call quotes, fingerprint) are internal. */}
+                        {fu.autofill?.source === "ai" && <Box><i>Filled by AI from call</i></Box>}
+                        {Object.entries(fu).filter(([k]) => k !== "autofill" && k !== "_id").map(([k, v]) => (
                           <Box key={k}>
                             <b>{k.replace(/([A-Z])/g, " $1").replace(/^./, str => str.toUpperCase())}:</b>{" "}
                             {typeof v === "object" && v !== null ? JSON.stringify(v) : (v || "--")}
