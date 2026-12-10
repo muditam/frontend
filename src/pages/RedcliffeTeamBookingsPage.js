@@ -53,8 +53,17 @@ export default function RedcliffeTeamBookingsPage() {
   const [filterDraft, setFilterDraft] = useState(EMPTY_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState(EMPTY_FILTERS);
   const pageCursorsRef = useRef([null]);
+  // Tracks the latest issued request so a slow/older response (e.g. a manual
+  // Refresh click overtaken by a filter change) can never overwrite rows
+  // from a newer request, even if its network call can't be aborted in time.
+  const requestIdRef = useRef(0);
+  const controllerRef = useRef(null);
 
-  const loadBookings = useCallback(async (signal, filters = appliedFilters, pageIndex = page) => {
+  const loadBookings = useCallback(async (filters = appliedFilters, pageIndex = page) => {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    const requestId = ++requestIdRef.current;
     setLoading(true);
     setError("");
     try {
@@ -64,26 +73,29 @@ export default function RedcliffeTeamBookingsPage() {
       params.limit = PAGE_SIZE;
       const cursor = pageCursorsRef.current[pageIndex];
       if (cursor) params.cursor = cursor;
-      const response = await api.get("/api/retention-sales/team-test-bookings", { signal, params });
+      const response = await api.get("/api/retention-sales/team-test-bookings", {
+        signal: controller.signal, params,
+      });
+      if (requestId !== requestIdRef.current) return;
       setItems(Array.isArray(response.data?.items) ? response.data.items : []);
       if (Array.isArray(response.data?.agents)) setAgents(response.data.agents);
       setHasNext(response.data?.hasMore === true);
       if (response.data?.nextCursor) pageCursorsRef.current[pageIndex + 1] = response.data.nextCursor;
       else pageCursorsRef.current.length = pageIndex + 1;
     } catch (requestError) {
+      if (requestId !== requestIdRef.current) return;
       if (axios.isCancel(requestError) || requestError.code === "ERR_CANCELED") return;
       setItems([]);
       setHasNext(false);
       setError(requestError.response?.data?.message || "Team bookings could not be loaded. Please retry.");
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (requestId === requestIdRef.current) setLoading(false);
     }
   }, [appliedFilters, page]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    loadBookings(controller.signal);
-    return () => controller.abort();
+    loadBookings();
+    return () => controllerRef.current?.abort();
   }, [loadBookings]);
 
   const visibleItems = items;
@@ -123,7 +135,7 @@ export default function RedcliffeTeamBookingsPage() {
             Blood tests, related lab tests, and body or health checkups by active Retention and Sales Agents
           </Typography>
         </Box>
-        <Button variant="outlined" onClick={() => loadBookings(undefined, appliedFilters, page)} disabled={loading}>
+        <Button variant="outlined" onClick={() => loadBookings(appliedFilters, page)} disabled={loading}>
           Refresh
         </Button>
       </Box>
@@ -186,7 +198,7 @@ export default function RedcliffeTeamBookingsPage() {
       </Paper>
 
       {error && (
-        <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => loadBookings(undefined, appliedFilters)}>Retry</Button>} sx={{ mb: 2 }}>
+        <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => loadBookings(appliedFilters, page)}>Retry</Button>} sx={{ mb: 2 }}>
           {error}
         </Alert>
       )}
