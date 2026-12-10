@@ -3,8 +3,10 @@ import { render, screen, fireEvent, act, within } from "@testing-library/react";
 import axios from "axios";
 
 jest.mock("axios", () => ({ create: jest.fn(), get: jest.fn(), post: jest.fn() }));
-jest.mock("./CallBriefCard", () => ({ onViewMissingDetails, missingDetailsOpen }) => <div>
+jest.mock("./CallBriefCard", () => ({ brief, onLog, onViewMissingDetails, missingDetailsOpen }) => <div>
   Saved brief loaded
+  {brief.savedOutcome && <span>Outcome: {brief.savedOutcome.label}</span>}
+  <button type="button" onClick={() => onLog({ label: "Call back" })}>Log call back</button>
   <button type="button" onClick={onViewMissingDetails}>{missingDetailsOpen ? "Hide missing details" : "View missing details"}</button>
 </div>);
 axios.create.mockReturnValue(axios);
@@ -408,4 +410,37 @@ test("an unchanged old brief or a failed saved-result check does not end a pendi
   version = 2;
   await advancePolls(3);
   expect(screen.queryByText(/Queued—waiting for processing/)).toBeNull();
+});
+
+test("a brief requested before an outcome was saved does not undo it", async () => {
+  let serverLabel = "Not interested";
+  let holdBrief = false;
+  let releaseBrief;
+  const reply = label => ({ data: { brief: { version: 2, hasNewActivity: true, savedOutcome: { label } }, analysis: null } });
+  axios.get.mockImplementation(url => {
+    if (url.includes("/jobs/")) return Promise.resolve({ data: { job: { status: "queued" } } });
+    if (holdBrief && url.includes("/call-briefs/")) {
+      const stale = reply(serverLabel);
+      return new Promise(resolve => { releaseBrief = () => resolve(stale); });
+    }
+    return Promise.resolve(reply(serverLabel));
+  });
+  axios.post.mockImplementation(async url => url.includes("/outcome")
+    ? { data: { outcome: { label: "Call back" } } }
+    : { data: { job: { jobId: "refresh-job" } } });
+  render(<PatientAnalysisPanel customerId="123" />);
+  await openPanel();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /refresh call brief/i })); });
+  holdBrief = true;
+  await advancePolls(3);
+  expect(releaseBrief).toBeDefined();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Log call back" })); });
+  await act(async () => { releaseBrief(); });
+  expect(screen.getByText("Outcome: Call back")).toBeTruthy();
+
+  // A reply requested after the save is current again, for example another agent's change.
+  holdBrief = false;
+  serverLabel = "Sales done";
+  await advancePolls(4);
+  expect(screen.getByText("Outcome: Sales done")).toBeTruthy();
 });

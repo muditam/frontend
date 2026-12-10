@@ -257,6 +257,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
   const detailsRecordId = customerId || patientId.split(":").slice(1).join(":");
   const currentPatient = useRef(patientId);
   currentPatient.current = patientId;
+  const lastSave = useRef({ count: 0 });
 
   const stopPolling = useCallback(() => {
     controllers.current.forEach(controller => controller.abort());
@@ -276,12 +277,19 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
 
   const loadBrief = useCallback(async (signal) => {
     if (!patientId) return;
+    const savesBefore = lastSave.current.count;
     const { data } = await api.get(`/api/call-briefs/${encodeURIComponent(patientId)}`, { signal });
+    let next = data?.brief || null;
+    // An outcome saved while this request was in flight is newer than the reply.
+    const save = lastSave.current;
+    if (next && save.count > savesBefore && save.patientId === patientId && save.version === next.version) {
+      next = { ...next, savedOutcome: save.outcome };
+    }
     if (!signal?.aborted && currentPatient.current === patientId) {
-      setBrief(data?.brief || null);
+      setBrief(next);
       receivePipeline("brief", data?.pipelineStatus);
     }
-    return data?.brief || null;
+    return next;
   }, [patientId, receivePipeline]);
 
   useEffect(() => {
@@ -517,6 +525,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
     setError("");
     try {
       const { data } = await api.post(`/api/call-briefs/${encodeURIComponent(patientId)}/outcome`, { ...outcome, briefVersion: brief?.version });
+      lastSave.current = { count: lastSave.current.count + 1, patientId, version: brief?.version, outcome: data.outcome };
       setBrief(current => current && current.version === brief?.version ? { ...current, savedOutcome: data.outcome } : current);
       return data.outcome;
     } catch (requestError) {
