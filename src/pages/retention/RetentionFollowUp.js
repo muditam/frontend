@@ -229,7 +229,10 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
 
      {followups.map((fup, index) => {
        const followupNumber = followups.length - index;
-       const isLatest = index === 0; // newest at top is editable
+       // The agent's newest card is editable. AI cards always are, so a wrong reading can be fixed
+       // or removed, and they never lock the agent's own card.
+       const isAi = fup.autofill?.source === "ai";
+       const isLatest = isAi || index === followups.findIndex((f) => f.autofill?.source !== "ai");
        const isOldest = followupNumber === 1; // Followup-1 at the bottom (oldest)
        const disabled = !isLatest;
 
@@ -310,8 +313,8 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
 
 
              <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 1 }}>
-               {!isOldest && isLatest && (
-                 <Tooltip title="Delete latest follow-up">
+               {(isAi || (!isOldest && isLatest)) && (
+                 <Tooltip title="Delete follow-up">
                    <IconButton
                      onClick={() => removeFollowup(index)}
                      size="small"
