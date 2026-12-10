@@ -1,4 +1,5 @@
-.cb-card, .cb-queue, .cb-layout {
+/* Shipment history is shown in the panel, outside the card, so it needs the variables too. */
+.cb-card, .cb-queue, .cb-layout, .cb-shipments {
   --cb-page: #F6F8F7; --cb-surface: #FFFFFF; --cb-tint: #F1F5F3;
   --cb-ink: #0E1915; --cb-muted: #4B5B55; --cb-faint: #7A8983;
   --cb-line: #DDE4E1; --cb-accent: #0B6652; --cb-accent-soft: #E2F2EC;
@@ -7,7 +8,7 @@
   --cb-grey: #5E6B66; --cb-grey-soft: #ECEFEE; color-scheme: light; color: var(--cb-ink);
   font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif; line-height: 1.5; box-sizing: border-box;
 }
-.cb-card *, .cb-queue *, .cb-layout * { box-sizing: border-box; }
+.cb-card *, .cb-queue *, .cb-layout *, .cb-shipments * { box-sizing: border-box; }
 .cb-CALL_NOW { --c: var(--cb-go); --cs: var(--cb-go-soft); }
 .cb-CALL_LATER, .cb-DO_NOT_CALL { --c: var(--cb-grey); --cs: var(--cb-grey-soft); }
 .cb-WHATSAPP_ONLY { --c: var(--cb-wait); --cs: var(--cb-wait-soft); }
