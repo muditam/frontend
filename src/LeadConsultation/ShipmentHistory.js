@@ -7,6 +7,11 @@ const timeOf = (iso) => {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 };
 
+const dayOf = (value) => {
+  const date = value ? new Date(value) : null;
+  return date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" }) : "";
+};
+
 export default function ShipmentHistory({ shipments = [], orderFacts = [] }) {
   if (!shipments.length && !orderFacts.length) return null;
 
@@ -25,7 +30,7 @@ export default function ShipmentHistory({ shipments = [], orderFacts = [] }) {
           {orderFacts.map((fact, index) => (
             <div className="cb-fact" key={`${fact.source || "order"}-${index}`}>
               <strong>{fact.text}</strong>
-              <small>{fact.source}{fact.date ? ` · ${new Date(fact.date).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" })}` : ""}</small>
+              <small>{fact.source}{dayOf(fact.date) ? ` · ${dayOf(fact.date)}` : ""}</small>
             </div>
           ))}
         </div>
