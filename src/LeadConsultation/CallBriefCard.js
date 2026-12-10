@@ -93,7 +93,9 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
   };
 
   const log = async (outcome, index) => {
-    if (!onLog || saving !== null || saved === index) return;
+    // After a failed change the server may or may not have stored it, so tapping the
+    // shown choice sends it again to confirm it and clear the error.
+    if (!onLog || saving !== null || (saved === index && !error)) return;
     setSaving(index);
     setError("");
     try {

@@ -68,6 +68,24 @@ test("the saved outcome can be changed, and tapping it again does not save twice
   expect(screen.getAllByRole("img", { name: "Saved" })).toHaveLength(1);
 });
 
+test("after a failed change, tapping the saved outcome saves it again and clears the error", async () => {
+  const onLog = jest.fn()
+    .mockResolvedValueOnce({})
+    .mockRejectedValueOnce(new Error("Network down"))
+    .mockResolvedValue({});
+  render(<CallBriefCard brief={{ ...brief, patientId: "customer:1", version: 2 }} onLog={onLog} />);
+  const option = index => screen.getByRole("button", { name: new RegExp(brief.afterCall[index].label, "i") });
+  await act(async () => { fireEvent.click(option(0)); });
+  await act(async () => { fireEvent.click(option(2)); });
+  expect(screen.getByText("Network down")).toBeInTheDocument();
+  expect(option(0)).toHaveAttribute("aria-pressed", "true");
+  await act(async () => { fireEvent.click(option(0)); });
+  expect(onLog).toHaveBeenCalledTimes(3);
+  expect(onLog).toHaveBeenLastCalledWith(brief.afterCall[0]);
+  expect(screen.queryByText("Network down")).toBeNull();
+  expect(option(0)).toHaveAttribute("aria-pressed", "true");
+});
+
 test("keeps the goal visible when low confidence hides the script", () => {
   const card = renderCard({ ...brief, confidence: "low" });
   expect(card.querySelector(".cb-goal").textContent).toContain(brief.goal);
