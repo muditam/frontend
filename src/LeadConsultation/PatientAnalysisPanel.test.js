@@ -23,6 +23,18 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
+test.each([
+  ["menubar permission", { permissions: { menubar: { "ai-brief": true } } }],
+  ["navbar permission", { permissions: { navbar: { "ai-brief": true } } }],
+  ["admin role", { role: "admin" }],
+  ["super admin role", { role: "Super Admin" }],
+  ["developer role", { role: "developer" }],
+])("shows the call brief button for %s", (_name, user) => {
+  sessionStorage.setItem("user", JSON.stringify(user));
+  render(<PatientAnalysisPanel customerId="123" />);
+  expect(screen.getByRole("button", { name: /patient call brief/i })).toBeTruthy();
+});
+
 test("consultation permission alone hides the AI button and makes no requests", () => {
   sessionStorage.setItem("user", JSON.stringify({ permissions: { menubar: { consultation: true } } }));
   render(<PatientAnalysisPanel customerId="123" />);

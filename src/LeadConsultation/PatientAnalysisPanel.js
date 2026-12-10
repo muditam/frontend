@@ -226,6 +226,13 @@ function SummaryView({ analysis, pending = false }) {
   );
 }
 
+// The same rule as the LMS (requireAnyPermission): the permission under either menu, or an admin role.
+const mayUseBrief = user => {
+  const role = String(user?.role || "").trim().toLowerCase().replace(/[\s_]+/g, "-").replace(/-+/g, "-");
+  return ["admin", "super-admin", "superadmin", "developer"].includes(role)
+    || user?.permissions?.menubar?.["ai-brief"] === true || user?.permissions?.navbar?.["ai-brief"] === true;
+};
+
 export default function PatientAnalysisPanel({ customerId, patientId: explicitPatientId, inline = false }) {
   const [open, setOpen] = useState(false);
   const [analysis, setAnalysis] = useState(null);
@@ -532,7 +539,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
   let canUseBrief = false;
   try {
     const user = JSON.parse(sessionStorage.getItem("user") || "{}");
-    canUseBrief = user?.permissions?.menubar?.["ai-brief"] === true;
+    canUseBrief = mayUseBrief(user);
   } catch {
     // Missing or invalid session data must not expose the feature.
   }
