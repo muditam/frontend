@@ -200,6 +200,22 @@ test('personal empty state describes credited orders instead of order creation',
   expect(screen.queryByText(/created by you/i)).toBeNull();
 });
 
+test('a stale Retention Agent tab switches to all orders when the session is now Operations', async () => {
+  axios.get
+    .mockRejectedValueOnce({ response: { status: 403, data: { message: 'Operations users can view all RTO orders.' } } })
+    .mockResolvedValueOnce({ data: { total: 1, data: [source] } });
+
+  render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><RepunchOrdersPage /></MemoryRouter>);
+
+  await screen.findByText('#MA100');
+  expect(axios.get).toHaveBeenCalledTimes(2);
+  expect(axios.get.mock.calls[0][1].params.tab).toBe('mine');
+  expect(axios.get.mock.calls[1][1].params.tab).toBe('rto');
+  expect(screen.queryByRole('tab', { name: 'Your Orders' })).toBeNull();
+  expect(screen.getByRole('tab', { name: 'All RTO Orders' }).getAttribute('aria-selected')).toBe('true');
+  expect(screen.queryByText('Operations users can view all RTO orders.')).toBeNull();
+});
+
 test.each(['Operations', 'Admin', 'Super Admin', 'Developer', 'Manager'])(
   '%s users see all RTO orders without a personal-orders tab',
   async (role) => {

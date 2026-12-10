@@ -29,7 +29,7 @@ const isRetentionAgent = (user) => normalizeRole(user?.role) === "retention agen
 export default function RepunchOrdersPage() {
   const [searchParams] = useSearchParams();
   const [viewer] = useState(currentUser);
-  const personalOrdersAvailable = isRetentionAgent(viewer);
+  const [personalOrdersAvailable, setPersonalOrdersAvailable] = useState(() => isRetentionAgent(viewer));
   const initialSearch = String(searchParams.get("search") || "").trim();
   const [tab, setTab] = useState(() => personalOrdersAvailable && !initialSearch ? "mine" : "rto");
   const [filters, setFilters] = useState({ search: initialSearch, dateFrom: "", dateTo: "", dateField: "order" });
@@ -59,7 +59,14 @@ export default function RepunchOrdersPage() {
     api.get("/api/repunch-orders", { params: { ...query, tab, page: page + 1, limit }, signal: controller.signal })
       .then(({ data }) => { if (!controller.signal.aborted) { setTrackingWarning(data.trackingWarning || ""); setRowsTab(tab); setRows(data.data || []); setTotal(data.total || 0); } })
       .catch((err) => {
-        if (!controller.signal.aborted) { setRowsTab(tab); setRows([]); setTotal(0); setError(err.response?.data?.message || "Unable to load orders. Please retry."); }
+        if (controller.signal.aborted) return;
+        if (tab === "mine" && err.response?.status === 403) {
+          setPersonalOrdersAvailable(false);
+          setPage(0);
+          setTab("rto");
+          return;
+        }
+        setRowsTab(tab); setRows([]); setTotal(0); setError(err.response?.data?.message || "Unable to load orders. Please retry.");
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
