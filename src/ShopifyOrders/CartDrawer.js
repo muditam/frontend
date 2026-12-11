@@ -1411,6 +1411,13 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
           <Typography variant="h6">Repunch Order</Typography>
           <Typography variant="body2">Original RTO: <strong>{repunchSource.orderName}</strong></Typography>
           <Typography variant="caption" color="text.secondary">Review products, address, discount and payment before placing the replacement. Use the existing discount control to set the required amount, including ₹1.</Typography>
+          <Alert severity="info" sx={{ mt: 1 }}>
+            {repunchIdentityLoading
+              ? "Checking original order defaults. Payment or discount edits you make now will be kept."
+              : repunchDefaults
+                ? `From original order: ${repunchDefaults.paymentMethod || "payment mode unavailable"} · ${repunchDefaults.appliedDiscount > 0 ? repunchDefaults.discountPercent !== null ? `${Number(repunchDefaults.discountPercent.toFixed(4))}% discount` : `₹${repunchDefaults.appliedDiscount.toFixed(2)} discount` : "no discount"}. Verify before placing.`
+                : "Original payment and discount defaults could not be loaded. Check them before placing."}
+          </Alert>
           {prefillWarning && <Alert severity="warning" sx={{ mt: 1 }}>{prefillWarning}</Alert>}
         </Box>}
         {/* Section Tabs + always-visible Delete icon */}
