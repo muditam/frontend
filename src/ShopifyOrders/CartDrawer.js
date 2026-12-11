@@ -529,6 +529,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
 
   const subTotal = roundMoney(calculateSubTotal());
   const finalTotal = roundMoney(subTotal + roundMoney(shippingCost) - roundMoney(appliedDiscount));
+  const repunchDiscountCoversTotal = Boolean(repunchSource) && cart.length > 0 && appliedDiscount > 0 && finalTotal <= 0;
 
   useEffect(() => {
     if (!repunchSource || !repunchDefaults || repunchUserEdits.current.discount) return;
@@ -2654,6 +2655,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                     </>
                   )}
                   {repunchError && <Alert severity="error" sx={{ mb: 2 }}>{repunchError}</Alert>}
+                  {repunchDiscountCoversTotal && <Alert severity="warning" sx={{ mb: 2 }}>The discount is equal to or greater than the cart total. Reduce the discount or add products before placing this repunch.</Alert>}
                   {paymentMethod && (
                     <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
                       <Button
