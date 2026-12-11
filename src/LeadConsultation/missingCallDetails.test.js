@@ -29,13 +29,18 @@ test("does not list values already recorded in follow-up history", () => {
     followups: [{
       hba1cValue: "7.2",
       currentSugar: { fasting: "118", pp: "164" },
-      rtNotes: "Patient is taking supplements regularly",
+      note: "Filled by AI from call on 8 Dec: Patient is taking supplements regularly",
     }],
   });
 
   expect(missing.presales).not.toContain("HbA1c (%)");
   expect(missing.presales).not.toContain("Fasting Sugar Levels");
   expect(missing.presales).not.toContain("PP Sugar Levels");
+  expect(missing.presales).not.toContain("Notes");
+});
+
+test("still recognises notes stored under the legacy retention field name", () => {
+  const missing = getMissingCallDetails({ presales: {}, consultation: {}, followups: [{ rtNotes: "Legacy note" }] });
   expect(missing.presales).not.toContain("Notes");
 });
 
