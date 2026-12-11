@@ -539,7 +539,9 @@ function AppLayout() {
             path="/my-growth-plan"
             element={
               <PrivateRoute>
-                <GrowthTracker />
+                <PermissionRoute permissionKey="myGrowthPlan">
+                  <GrowthTracker />
+                </PermissionRoute>
               </PrivateRoute>
             }
           />
@@ -563,7 +565,9 @@ function AppLayout() {
             path="/delivered-sales-record"
             element={
               <PrivateRoute>
-                <DeliveredSalesRecord />
+                <PermissionRoute permissionKey="deliveredSalesRecord">
+                  <DeliveredSalesRecord />
+                </PermissionRoute>
               </PrivateRoute>
             }
           />
@@ -579,7 +583,9 @@ function AppLayout() {
             path="/delivered-history"
             element={
               <PrivateRoute>
-                <DeliveredHistory />
+                <PermissionRoute permissionKey="deliveredSalesRecord">
+                  <DeliveredHistory />
+                </PermissionRoute>
               </PrivateRoute>
             }
           />
