@@ -93,6 +93,27 @@ test("keeps the goal visible when low confidence hides the script", () => {
   expect(card.querySelector(".cb-warn")).not.toBeNull();
 });
 
+test("keeps three supplied actions visible on a low-confidence callable brief", () => {
+  const card = renderCard({
+    ...brief,
+    confidence: "low",
+    scenario: { id: "ORDER_DELIVERED_STARTED", title: "Order delivered" },
+    agentActions: [
+      { id: "confirm", action: "Confirm receipt and treatment start date" },
+      { id: "usage", action: "Explain approved product usage" },
+      { id: "follow-up", action: "Agree the next follow-up date" },
+    ],
+    opener: "This generated opener should remain hidden",
+    offer: { product: "KJF", pack: "30 days", basis: "last_order" },
+  });
+  expect(card.querySelectorAll(".cb-agent-actions li")).toHaveLength(3);
+  expect(card.textContent).toContain("Confirm receipt and treatment start date");
+  expect(card.textContent).toContain("Explain approved product usage");
+  expect(card.textContent).toContain("Agree the next follow-up date");
+  expect(card.querySelector(".cb-say")).toBeNull();
+  expect(card.querySelector(".cb-offer:not(.cb-scenario-focus)")).toBeNull();
+});
+
 test("shows three relevant safety actions on a low-confidence doctor card without sales scripting", () => {
   const safetyBrief = {
     ...brief,

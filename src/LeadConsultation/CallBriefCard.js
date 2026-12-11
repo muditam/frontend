@@ -80,10 +80,10 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
   const showScript = brief.decision !== "DO_NOT_CALL" && brief.confidence !== "low";
   const isSafetyCard = brief.fallbackReason === "safety"
     || brief.scenario?.id === "SIDE_EFFECT_SAFETY";
-  const showSafetyGuidance = isSafetyCard
-    && brief.decision === "ROUTE_TO_DOCTOR"
+  const showAgentGuidance = brief.decision !== "DO_NOT_CALL"
+    && Boolean(brief.scenario)
     && brief.agentActions?.length > 0;
-  const showOnCall = showScript || showSafetyGuidance;
+  const showOnCall = showScript || showAgentGuidance;
   const callFacts = briefHighlights(brief);
   const key = `${brief.patientId || brief.patient?.name}:${brief.version}`;
   const recorded = brief.savedOutcome;
@@ -197,7 +197,7 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
               })}
             </ol>
           )}
-          {brief.scenarioFocus?.text && (!brief.offer || showSafetyGuidance) && (
+          {brief.scenarioFocus?.text && (!brief.offer || showAgentGuidance) && (
             <div className="cb-offer cb-scenario-focus"><span>{brief.scenarioFocus.label || 'Focus'}</span><b>{brief.scenarioFocus.text}</b></div>
           )}
           {showScript && brief.offer && (
