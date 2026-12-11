@@ -17,11 +17,18 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  TablePagination,
   Paper,
   InputLabel,
   CircularProgress,
   IconButton,
   Chip,
+  Alert,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogContentText,
+  DialogActions,
 } from "@mui/material";
 import { Delete, AddCircle } from "@mui/icons-material";
 import axios from "axios";
@@ -45,15 +52,20 @@ const productSearchText = (products) => {
       return [product.title, product.name, product.productName, product.variantTitle, product.sku];
     })
     .filter(Boolean)
-    .join(" ")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ");
+    .join(" ");
 };
 
-const includesDiagnosticTest = (products) => {
-  const text = productSearchText(products);
-  return text.includes("blood test") || text.includes("full body");
-};
+// Mirrors the backend's diagnosticProductPattern in
+// routes/retentionSalesRoutes.js so "Test Included" agrees with Team Bookings.
+const DIAGNOSTIC_TEST_PATTERN = new RegExp(
+  "blood[\\s\\W_]*test|lab(?:oratory)?[\\s\\W_]*test|pathology(?:[\\s\\W_]*(?:test|panel|profile))?|" +
+  "diagnostic[\\s\\W_]*(?:test|panel|profile)|hba1c|glycated[\\s\\W_]*ha?emoglobin|" +
+  "full[\\s\\W_]*body|whole[\\s\\W_]*body|(?:body|health)[\\s\\W_]*(?:check[\\s\\W_]*up|screen(?:ing)?)|" +
+  "(?:complete|comprehensive)[\\s\\W_]*(?:body|health)[\\s\\W_]*(?:check[\\s\\W_]*up|screen(?:ing)?)",
+  "i"
+);
+
+const includesDiagnosticTest = (products) => DIAGNOSTIC_TEST_PATTERN.test(productSearchText(products));
 
 
 const productOptions = [
@@ -116,6 +128,7 @@ const RetentionSales = () => {
   const [savingStatus, setSavingStatus] = useState({});
   const [saleErrors, setSaleErrors] = useState({});
   const [filterOpen, setFilterOpen] = useState(false);
+  const [shipmentStatusError, setShipmentStatusError] = useState("");
   const [loading, setLoading] = useState(false);
   const shipmentRequestId = useRef(0);
   const fetchRequestId = useRef(0);
@@ -149,7 +162,7 @@ const RetentionSales = () => {
     )
   ));
 
-  const fetchSales = async ({ cursor = null, filtersToApply = activeFilters, pageIndex = 0 } = {}) => {
+  const fetchSales = async ({ cursor = null, filtersToApply = activeFilters, pageIndex = 0, pageSize = rowsPerPage, resetPagination = false } = {}) => {
     const requestId = ++fetchRequestId.current;
     salesAbortController.current?.abort();
     const controller = new AbortController();
@@ -157,7 +170,7 @@ const RetentionSales = () => {
     setLoading(true);
     try {
       const params = {
-        limit: rowsPerPage,
+        limit: pageSize,
         shipmentMode: "local",
         ...(cursor ? { cursor } : {}),
         ...(loggedInUser?.role === "Retention Agent" ? { orderCreatedBy: loggedInUser.fullName } : {}),
@@ -168,6 +181,7 @@ const RetentionSales = () => {
         ...(filtersToApply.dosageOrdered ? { dosageOrdered: filtersToApply.dosageOrdered } : {}),
         ...(filtersToApply.modeOfPayment ? { modeOfPayment: filtersToApply.modeOfPayment } : {}),
         ...(filtersToApply.productsOrdered.length ? { productsOrdered: filtersToApply.productsOrdered } : {}),
+        ...(filtersToApply.shipmentStatus.length ? { shipmentStatus: filtersToApply.shipmentStatus } : {}),
       };
       const response = await api.get("/api/retention-sales/page", {
         params, timeout: 12000, signal: controller.signal,
@@ -175,12 +189,20 @@ const RetentionSales = () => {
       const result = response.data;
       if (requestId !== fetchRequestId.current) return;
       const data = (result?.items || []).filter((sale) => !isCancelledSale(sale));
-      setAllSales(data);
-      // Wait for the bounded shipment refresh before applying that filter.
-      setDisplayedSales(filtersToApply.shipmentStatus.length ? [] : data);
+      // An unsaved "Add New Sale" draft only exists in local state, so a
+      // page/filter fetch would otherwise silently drop it. Carry it forward.
+      const draftRows = allSalesRef.current.filter((sale) => sale._isNew);
+      const mergedData = draftRows.length ? [...draftRows, ...data] : data;
+      setAllSales(mergedData);
+      // shipmentStatus is now filtered server-side against the full dataset,
+      // so the page's rows are already correct; no need to wait for the
+      // background shipment-status refresh before showing them.
+      setDisplayedSales(mergedData);
       setNextCursor(result?.nextCursor || null);
       setHasMore(Boolean(result?.hasMore));
       setCurrentPage(pageIndex);
+      setRowsPerPage(pageSize);
+      if (resetPagination) setPageCursors([null]);
     } catch (error) {
       if (requestId !== fetchRequestId.current || error.code === "ERR_CANCELED") return;
       console.error("Error fetching retention sales:", error.response || error); 
@@ -228,6 +250,17 @@ const RetentionSales = () => {
         return;
       }
 
+      for (const [field, label] of [["amountPaid", "Amount Paid"], ["partialPayment", "Partial Payment"]]) {
+        if (updatePayload[field] === undefined || updatePayload[field] === "") continue;
+        const parsed = Number(updatePayload[field]);
+        if (!Number.isFinite(parsed) || parsed < 0) {
+          setSavingStatus((prev) => ({ ...prev, [id]: undefined }));
+          setSaleErrors((prev) => ({ ...prev, [id]: `${label} must be a valid, non-negative number.` }));
+          return;
+        }
+        updatePayload[field] = parsed;
+      }
+
       // If this is a MyOrder record, ensure you include the source.
       if (sale && sale.source === "MyOrder") {
         updatePayload.source = "MyOrder";
@@ -269,7 +302,9 @@ const RetentionSales = () => {
     const newSale = {
       _id: draftId,
       _isNew: true,
-      date: new Date().toISOString().split("T")[0],
+      // Use the IST calendar date (not the browser's local/UTC date) so a
+      // sale made between midnight and 5:30 AM IST isn't dated "yesterday".
+      date: new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().split("T")[0],
       name: "",
       contactNumber: "",
       productsOrdered: [],
@@ -286,14 +321,25 @@ const RetentionSales = () => {
   };
 
 
-  const handleDelete = async (id) => {
+  const [deleteConfirm, setDeleteConfirm] = useState(null);
+
+  const handleDelete = (id) => {
     const sale = allSales.find((item) => item._id === id);
     if (sale?._isNew) {
+      // An unsaved draft only exists in local state, so there's nothing
+      // persistent to lose — no confirmation needed.
       setAllSales((current) => current.filter((item) => item._id !== id));
       setDisplayedSales((current) => current.filter((item) => item._id !== id));
       setEditedSales((current) => { const next = { ...current }; delete next[id]; return next; });
       return;
     }
+    setDeleteConfirm({ id, orderId: sale?.orderId || "", name: sale?.name || "" });
+  };
+
+  const confirmDeleteSale = async () => {
+    if (!deleteConfirm) return;
+    const { id } = deleteConfirm;
+    setDeleteConfirm(null);
     try {
       await api.delete(`/api/retention-sales/${id}`);
       const updatedAllSales = allSales.filter((sale) => sale._id !== id);
@@ -301,6 +347,7 @@ const RetentionSales = () => {
       setDisplayedSales(filterVisiblePage(updatedAllSales, activeFilters));
     } catch (error) {
       console.error("Error deleting sale:", error);
+      setSaleErrors((prev) => ({ ...prev, [id]: "Could not delete this sale. Please try again." }));
     }
   };
 
@@ -343,6 +390,12 @@ const RetentionSales = () => {
     fetchSales({ cursor, filtersToApply: activeFilters, pageIndex: previousPage });
   };
 
+  const handleRowsPerPageChange = (event) => {
+    const pageSize = Number(event.target.value);
+    if (loading || ![10, 30, 50, 100].includes(pageSize)) return;
+    fetchSales({ cursor: null, pageIndex: 0, pageSize, resetPagination: true });
+  };
+
   const currentSales = displayedSales;
 
   const visibleOrderIds = JSON.stringify([...new Set(allSales
@@ -367,8 +420,14 @@ const RetentionSales = () => {
       const refreshed = mergeStatuses(allSalesRef.current);
       setAllSales(refreshed);
       setDisplayedSales(filterVisiblePage(refreshed, activeFilters));
+      setShipmentStatusError("");
     }).catch((error) => {
-      if (!controller.signal.aborted) console.warn("Shipment refresh unavailable:", error.message);
+      if (controller.signal.aborted) return;
+      console.warn("Shipment refresh unavailable:", error.message);
+      // The rows already shown (server-filtered on fetch) are kept as-is;
+      // only their shipment-status label may be stale. Surface that instead
+      // of leaving agents to assume there are simply no matching orders.
+      setShipmentStatusError("Shipment status could not be refreshed. Statuses shown below may be out of date.");
     });
     return () => controller.abort();
   }, [visibleOrderIds, activeFilters]);
@@ -505,6 +564,12 @@ const RetentionSales = () => {
       >
         Filter
       </Button>
+
+      {shipmentStatusError && (
+        <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setShipmentStatusError("")}>
+          {shipmentStatusError}
+        </Alert>
+      )}
 
 
 
@@ -722,12 +787,14 @@ const RetentionSales = () => {
               <TableCell sx={styles.tableHead}>Amount Paid *</TableCell>
               <TableCell sx={styles.tableHead}>Partial Payment</TableCell>
               <TableCell sx={styles.tableHead}>Mode of Payment *</TableCell>
-              <TableCell sx={{ ...styles.tableHead, minWidth: 220 }}>Order ID</TableCell>
+              <TableCell sx={{ ...styles.tableHead, minWidth: 190 }}>Order ID</TableCell>
               <TableCell sx={styles.tableHead}>Verification</TableCell>
               <TableCell sx={styles.tableHead}>Shipment Status</TableCell>
               <TableCell sx={styles.tableHead}>Order Created By *</TableCell>
               <TableCell sx={styles.tableHead}>Remarks</TableCell>
-              <TableCell sx={styles.tableHead}>Actions *</TableCell>
+              <TableCell sx={styles.tableHead}>
+                Actions *
+              </TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -752,7 +819,10 @@ const RetentionSales = () => {
             currentSales.map((sale) => {
               const fromOrderLink = String(sale.remarks || '').trim().toLowerCase() === 'created through 7-day order link';
               const verificationStatus = fromOrderLink ? 'verified' : sale.verificationStatus;
-              const verificationMessage = fromOrderLink || verificationStatus === 'verified' || sale.verificationMessage === 'Created through the LMS Shopify order flow.'
+              const verificationMessage = fromOrderLink || verificationStatus === 'verified' || [
+                'Created through the LMS Shopify order flow.',
+                'Order ID was not found in the Shopify order index.',
+              ].includes(sale.verificationMessage)
                 ? '' : sale.verificationMessage;
               return (
               <TableRow key={sale._id}>
@@ -765,14 +835,14 @@ const RetentionSales = () => {
                     InputLabelProps={{ shrink: true }}
                   />
                 </TableCell>
-                <TableCell style={{ whiteSpace: "nowrap", minWidth: "250px" }}>
+                <TableCell style={{ whiteSpace: "nowrap", minWidth: "200px" }}>
                   <TextField
                     value={editedSales[sale._id]?.name || sale.name || ""}
                     onChange={(e) => handleInputChange(e, sale._id, "name")}
                     fullWidth
                   />
                 </TableCell>
-                <TableCell style={{ whiteSpace: "nowrap", minWidth: "180px" }}>
+                <TableCell style={{ whiteSpace: "nowrap", minWidth: "150px" }}>
                   <TextField
                     value={
                       editedSales[sale._id]?.contactNumber ||
@@ -834,6 +904,8 @@ const RetentionSales = () => {
                     onChange={(e) =>
                       handleInputChange(e, sale._id, "amountPaid")
                     }
+                    type="number"
+                    inputProps={{ min: 0, step: "0.01" }}
                     fullWidth
                   />
                 </TableCell>
@@ -847,6 +919,8 @@ const RetentionSales = () => {
                     onChange={(e) =>
                       handleInputChange(e, sale._id, "partialPayment")
                     }
+                    type="number"
+                    inputProps={{ min: 0, step: "0.01" }}
                     fullWidth
                   />
                 </TableCell>
@@ -863,7 +937,7 @@ const RetentionSales = () => {
                     fullWidth
                   />
                 </TableCell>
-                <TableCell sx={{ minWidth: 220 }}>
+                <TableCell sx={{ minWidth: 190 }}>
                   <TextField
                     size="small"
                     placeholder="Add Order ID"
@@ -906,6 +980,7 @@ const RetentionSales = () => {
                   />
                 </TableCell>
                 <TableCell>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "nowrap" }}>
                   <Button
                     variant="contained"
                     sx={{ backgroundColor: "black", color: "white" }}
@@ -917,10 +992,12 @@ const RetentionSales = () => {
                   </Button>
                   <IconButton
                     color="error"
+                    aria-label={`Delete sale ${sale.orderId || sale.name || "draft"}`}
                     onClick={() => handleDelete(sale._id)}
                   >
                     <Delete />
                   </IconButton>
+                  </Box>
                   {saleErrors[sale._id] && <Typography variant="caption" color="error" sx={{ display: "block", mt: 0.5, minWidth: 150 }}>{saleErrors[sale._id]}</Typography>}
                 </TableCell>
               </TableRow>
@@ -930,17 +1007,45 @@ const RetentionSales = () => {
           </TableBody>
         </Table>
       </TableContainer>
-      <Box sx={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 2, py: 1.5 }}>
-        <Typography variant="body2" color="text.secondary">
-          Page {currentPage + 1} · {displayedSales.length} rows · 50 per page
-        </Typography>
-        <Button variant="outlined" onClick={handlePreviousPage} disabled={currentPage === 0 || loading}>
-          Previous
-        </Button>
-        <Button variant="contained" onClick={handleNextPage} disabled={!hasMore || loading}>
-          Next
-        </Button>
-      </Box>
+      <TablePagination
+        component="div"
+        count={-1}
+        page={currentPage}
+        rowsPerPage={rowsPerPage}
+        rowsPerPageOptions={[10, 30, 50, 100]}
+        onRowsPerPageChange={handleRowsPerPageChange}
+        onPageChange={(_, page) => page > currentPage ? handleNextPage() : handlePreviousPage()}
+        SelectProps={{ disabled: loading }}
+        backIconButtonProps={{ disabled: currentPage === 0 || loading }}
+        nextIconButtonProps={{ disabled: !hasMore || loading }}
+        labelDisplayedRows={() => `Page ${currentPage + 1} · ${displayedSales.filter(sale => !sale._isNew).length} sales`}
+        sx={{
+          mt: 1,
+          borderRadius: 2,
+          border: "1px solid #e7e2d5",
+          backgroundColor: "#fff",
+          boxShadow: "0 8px 18px rgba(17, 24, 39, 0.05)",
+          "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": {
+            color: "#4b5563",
+            fontSize: "0.82rem",
+          },
+        }}
+      />
+      <Dialog open={Boolean(deleteConfirm)} onClose={() => setDeleteConfirm(null)}>
+        <DialogTitle>Delete this sale?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            This will permanently remove the sale{deleteConfirm?.orderId ? ` for Order ID ${deleteConfirm.orderId}` : ""}
+            {deleteConfirm?.name ? ` (${deleteConfirm.name})` : ""}. This cannot be undone.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeleteConfirm(null)}>Cancel</Button>
+          <Button color="error" variant="contained" onClick={confirmDeleteSale}>
+            Delete
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 };

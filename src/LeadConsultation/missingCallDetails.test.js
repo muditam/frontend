@@ -21,3 +21,35 @@ test("uses only a real patient age and ignores missing placeholders", () => {
   expect(getPatientAge({ meta: "0, zero" })).toBeNull();
   expect(getPatientAge({ meta: "Delhi" })).toBeNull();
 });
+
+test("does not list values already recorded in follow-up history", () => {
+  const missing = getMissingCallDetails({
+    presales: {},
+    consultation: {},
+    followups: [{
+      hba1cValue: "7.2",
+      currentSugar: { fasting: "118", pp: "164" },
+      note: "Filled by AI from call on 8 Dec: Patient is taking supplements regularly",
+    }],
+  });
+
+  expect(missing.presales).not.toContain("HbA1c (%)");
+  expect(missing.presales).not.toContain("Fasting Sugar Levels");
+  expect(missing.presales).not.toContain("PP Sugar Levels");
+  expect(missing.presales).not.toContain("Notes");
+});
+
+test("still recognises notes stored under the legacy retention field name", () => {
+  const missing = getMissingCallDetails({ presales: {}, consultation: {}, followups: [{ rtNotes: "Legacy note" }] });
+  expect(missing.presales).not.toContain("Notes");
+});
+
+test("checks all consultation records instead of only the first record", () => {
+  const missing = getMissingCallDetails([
+    { presales: { gender: "" }, consultation: {} },
+    { presales: { gender: "Female" }, consultation: { familyHistory: "No" } },
+  ]);
+
+  expect(missing.presales).not.toContain("Gender");
+  expect(missing.consultation).not.toContain("Family History of Diabetes");
+});

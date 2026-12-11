@@ -6,7 +6,9 @@ import { configureStore } from '@reduxjs/toolkit';
 import axios from 'axios';
 import cartReducer, {
   addToCart,
+  setAddressConfirmed,
   setAddresses,
+  setConfirmedAddress,
   setCustomerId,
   setCustomerName,
   setPhoneNumber,
@@ -16,7 +18,7 @@ import CartDrawer from './CartDrawer';
 import RepunchOrdersPage from './RepunchOrdersPage';
 
 jest.mock('axios', () => {
-  const client = { get: jest.fn(), post: jest.fn() };
+  const client = { get: jest.fn(), post: jest.fn(), isCancel: jest.fn(() => false) };
   return { ...client, create: () => client };
 });
 jest.mock('react-confetti', () => () => null);
@@ -30,7 +32,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   window.matchMedia = jest.fn().mockImplementation((query) => ({ matches: false, media: query, onchange: null, addListener: jest.fn(), removeListener: jest.fn(), addEventListener: jest.fn(), removeEventListener: jest.fn(), dispatchEvent: jest.fn() }));
   axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity') ? trustedIdentity : [] }));
-  sessionStorage.setItem('user', JSON.stringify({ fullName: 'Ops Agent' }));
+  sessionStorage.setItem('user', JSON.stringify({ fullName: 'Ops Agent', role: 'Retention Agent' }));
 });
 afterEach(cleanup);
 
@@ -99,6 +101,33 @@ test('repunch checkout replaces a stale RTO identity with the current trusted id
   });
 });
 
+test('repunch checkout prefills editable payment mode and discount from the original order', async () => {
+  const store = createRepunchStore(source);
+  store.dispatch(addToCart({ product: { id: 1, title: 'Test Product' }, variant: { id: 123, title: '1 Bottle', price: '1475' }, quantity: 1 }));
+  store.dispatch(setConfirmedAddress({ fullName: source.customerName, phone: source.contactNumber, address1: 'Test Road', city: 'Delhi', state: 'Delhi', pincode: '110001', country: 'India' }));
+  store.dispatch(setAddressConfirmed(true));
+  axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity')
+    ? { ...trustedIdentity, paymentMethod: 'Partial Paid', appliedDiscount: 125.5 }
+    : [] }));
+
+  render(<Provider store={store}><CartDrawer repunchSource={source} closeDrawer={() => {}} /></Provider>);
+
+  await waitFor(() => expect(store.getState().cart.paymentMethod).toBe('Partial Paid'));
+  expect(store.getState().cart).toMatchObject({
+    discountType: 'amount',
+    discountValue: '125.5',
+    appliedDiscount: 125.5,
+    transactionId: '',
+  });
+  fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
+  await screen.findByText('Select Payment Method');
+  const paymentSelect = screen.getAllByRole('combobox').find((element) => element.textContent === 'Partial Paid');
+  expect(paymentSelect).toBeTruthy();
+  fireEvent.mouseDown(paymentSelect);
+  fireEvent.click(screen.getByRole('option', { name: 'COD' }));
+  expect(store.getState().cart.paymentMethod).toBe('COD');
+});
+
 test('normal checkout still warns when customer details invalidate a 7-day link', async () => {
   render(<Provider store={checkoutStore()}><CartDrawer closeDrawer={() => {}} /></Provider>);
   fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
@@ -159,18 +188,82 @@ test('RTO and repunched tabs show source/replacement links and prevent duplicate
   axios.get.mockImplementation((_url, config) => Promise.resolve({ data: { total: 1, data: config?.params?.tab === 'repunched' ? [history] : [{ ...source, repunch: { status: 'completed', replacementOrder: history.replacementOrder } }] } }));
   render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><RepunchOrdersPage /></MemoryRouter>);
   await screen.findByText('#MA100');
+  expect(screen.getByRole('tab', { name: 'Your Orders' }).getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByRole('tab', { name: 'All RTO Orders' })).toBeTruthy();
+  expect(axios.get.mock.calls[0][1].params.tab).toBe('mine');
   expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy();
   expect(screen.queryByText(/Tracking source:/i)).toBeNull();
+  expect(screen.getByText('RTO order / date').closest('th')).toHaveClass('MuiTableCell-alignCenter');
   expect(screen.getByText('Sales Expert')).toBeTruthy();
+  expect(screen.getByText('Sales Expert').closest('td')).toHaveClass('MuiTableCell-alignCenter');
   expect(screen.getByText('Repunched as #MA101')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Repunch Order' }).disabled).toBe(true);
   expect(axios.get.mock.calls[0][1].params.dateFrom).toBe('');
   fireEvent.click(screen.getByRole('tab', { name: 'Repunched Orders' }));
   await screen.findByText('#MA101');
-  expect(screen.getByText('For #MA100')).toBeTruthy();
+  expect(screen.getByText('Original RTO order').closest('th')).toHaveClass('MuiTableCell-alignCenter');
+  expect(screen.getByText('#MA101').closest('td')).toHaveClass('MuiTableCell-alignCenter');
+  // The original order has its own column; it is not repeated under the repunched order.
+  expect(screen.queryByText('For #MA100')).toBeNull();
+  expect(screen.getByText('#MA100').closest('td')).not.toBe(screen.getByText('#MA101').closest('td'));
   expect(screen.getByText('Ops Agent')).toBeTruthy();
   expect(screen.getByText('₹1.00')).toBeTruthy();
 });
+
+test('a targeted RTO Management search opens all orders instead of personal orders', async () => {
+  axios.get.mockResolvedValue({ data: { total: 1, data: [source] } });
+  render(
+    <MemoryRouter
+      initialEntries={['/operations/repunch-order?search=%23MA100']}
+      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+    >
+      <RepunchOrdersPage />
+    </MemoryRouter>
+  );
+
+  await screen.findByText('#MA100');
+  expect(screen.getByRole('tab', { name: 'All RTO Orders' }).getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByRole('tab', { name: 'Your Orders' }).getAttribute('aria-selected')).toBe('false');
+  expect(axios.get.mock.calls[0][1].params).toMatchObject({ tab: 'rto', search: '#MA100' });
+});
+
+test('personal empty state describes credited orders instead of order creation', async () => {
+  axios.get.mockResolvedValue({ data: { total: 0, data: [] } });
+  render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><RepunchOrdersPage /></MemoryRouter>);
+
+  expect(await screen.findByText('No RTO orders credited to you match these filters.')).toBeTruthy();
+  expect(screen.queryByText(/created by you/i)).toBeNull();
+});
+
+test('a stale Retention Agent tab switches to all orders when the session is now Operations', async () => {
+  axios.get
+    .mockRejectedValueOnce({ response: { status: 403, data: { message: 'Operations users can view all RTO orders.' } } })
+    .mockResolvedValueOnce({ data: { total: 1, data: [source] } });
+
+  render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><RepunchOrdersPage /></MemoryRouter>);
+
+  await screen.findByText('#MA100');
+  expect(axios.get).toHaveBeenCalledTimes(2);
+  expect(axios.get.mock.calls[0][1].params.tab).toBe('mine');
+  expect(axios.get.mock.calls[1][1].params.tab).toBe('rto');
+  expect(screen.queryByRole('tab', { name: 'Your Orders' })).toBeNull();
+  expect(screen.getByRole('tab', { name: 'All RTO Orders' }).getAttribute('aria-selected')).toBe('true');
+  expect(screen.queryByText('Operations users can view all RTO orders.')).toBeNull();
+});
+
+test.each(['Operations', 'Admin', 'Super Admin', 'Developer', 'Manager'])(
+  '%s users see all RTO orders without a personal-orders tab',
+  async (role) => {
+    sessionStorage.setItem('user', JSON.stringify({ fullName: `${role} User`, role }));
+    axios.get.mockResolvedValue({ data: { total: 1, data: [source] } });
+    render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><RepunchOrdersPage /></MemoryRouter>);
+    await screen.findByText('#MA100');
+    expect(screen.queryByRole('tab', { name: 'Your Orders' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'All RTO Orders' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: 'Repunched Orders' })).toBeTruthy();
+    expect(axios.get.mock.calls[0][1].params.tab).toBe('rto');
+  }
+);
 
 test('prefill uses current sellable catalog prices and flags missing original variants', async () => {
   const store = createRepunchStore(source);

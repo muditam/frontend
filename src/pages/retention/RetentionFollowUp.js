@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
  Box,
  Typography,
@@ -29,6 +29,8 @@ import VisibilityOutlined from "@mui/icons-material/VisibilityOutlined";
 import axios from "axios";
 import PatientAnalysisPanel from "../../LeadConsultation/PatientAnalysisPanel";
 
+const writtenAt = (followup) =>
+  Date.parse(followup.autofill?.callStartedAt) || parseInt(String(followup._id || "").slice(0, 8), 16) * 1000 || 0;
 
 const pillInputSx = {
  "& .MuiOutlinedInput-root": {
@@ -97,8 +99,11 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
 
  const [followups, setFollowups] = useState([createEmptyFollowup()]);
  const [saving, setSaving] = useState(false);
+ const [saveFailed, setSaveFailed] = useState(false);
  const [uploadingIndex, setUploadingIndex] = useState(null);
  const [reportViewer, setReportViewer] = useState(null);
+ // Preserve AI-generated entries that arrived after this page loaded.
+ const knownAutofillIds = useRef([]);
 
 
  const saveToDB = async (newFollowups) => {
@@ -106,9 +111,11 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
      setSaving(true);
      const cleanFollowups = newFollowups.map(({ key, ...rest }) => rest);
      await axios.post(`${API_BASE}/api/details/save-followups`,
-       { contactNumber, followUps: cleanFollowups }, { withCredentials: true });
+       { contactNumber, followUps: cleanFollowups, knownAutofillIds: knownAutofillIds.current }, { withCredentials: true });
+     setSaveFailed(false);
      return true;
    } catch (err) {
+     setSaveFailed(true);
      console.error("Error saving followups", err);
      return false;
    } finally {
@@ -180,17 +187,20 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
 
  useEffect(() => {
    if (!contactNumber) return;
+   setSaveFailed(false);
    const fetchFollowups = async () => {
      try {
        const { data } = await axios.get(
-         `https://muditamleads-14f32a10d7f7.herokuapp.com/api/details/get-details/${contactNumber}`
+         `${API_BASE}/api/details/get-details/${contactNumber}`
        );
        const followUps = data?.followUps || [];
+       knownAutofillIds.current = followUps.map((f) => f?.autofill?.transcriptId).filter(Boolean);
        setFollowups(
          followUps.length
            ? followUps
-               .map((f) => ({ ...f, key: Date.now() + Math.random() }))
-               .reverse() // latest first
+               .map((f) => ({ ...f, currentSugar: f.currentSugar || { fasting: "", pp: "" }, key: Date.now() + Math.random() }))
+               .reverse()
+               .sort((a, b) => writtenAt(b) - writtenAt(a))
            : [createEmptyFollowup()]
        );
      } catch (err) {
@@ -239,9 +249,14 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
          <Chip
            size="small"
            variant="outlined"
-           label={saving ? "Saving…" : "Saved"}
-           sx={{ borderColor: saving ? "#F59E0B" : "#E5E7EB", color: saving ? "#B45309" : "#6B7280" }}
+           label={saving ? "Saving…" : saveFailed ? "Not saved" : "Saved"}
+           sx={{ borderColor: saveFailed ? "#DC2626" : saving ? "#F59E0B" : "#E5E7EB", color: saveFailed ? "#DC2626" : saving ? "#B45309" : "#6B7280" }}
          />
+         {saveFailed && (
+           <Button size="small" onClick={() => saveToDB(followups)} disabled={saving || uploadingIndex !== null}>
+             Retry save
+           </Button>
+         )}
          <Button
            variant="contained"
            onClick={addFollowup}
@@ -264,7 +279,8 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
 
      {followups.map((fup, index) => {
        const followupNumber = followups.length - index;
-       const isLatest = index === 0; // newest at top is editable
+       const isAi = fup.autofill?.source === "ai";
+       const isLatest = isAi || index === followups.findIndex((f) => f.autofill?.source !== "ai"); // newest at top is editable
        const isOldest = followupNumber === 1; // Followup-1 at the bottom (oldest)
        const disabled = !isLatest;
 
@@ -333,6 +349,12 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
              )}
 
 
+             {isAi && (
+               <Tooltip title="Filled from the patient's call. Please check before relying on it.">
+                 <Chip size="small" label="Filled by AI from call"
+                   sx={{ bgcolor: "#EEF2FF", color: "#3730A3", fontWeight: 700, border: "1px solid #C7D2FE" }} />
+               </Tooltip>
+             )}
              <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 1 }}>
                <input
                  id={`retention-followup-report-${index}`}
@@ -367,8 +389,8 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
                >
                  View report{fup.reports?.length === 1 ? "" : "s"}
                </Button>
-               {!isOldest && isLatest && (
-                 <Tooltip title="Delete latest follow-up">
+               {(isAi || (!isOldest && isLatest)) && (
+                 <Tooltip title="Delete follow-up">
                    <IconButton
                      onClick={() => removeFollowup(index)}
                      size="small"
@@ -580,5 +602,4 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
 
 
 export default RetentionFollowUp;
-
 

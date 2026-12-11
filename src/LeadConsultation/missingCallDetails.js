@@ -43,10 +43,30 @@ const hasValue = value => {
   return true; // 0 and false are entered values, not blanks.
 };
 
+const FOLLOWUP_EQUIVALENTS = {
+  "presales.hba1c": followup => followup?.hba1cValue,
+  "presales.fastingSugar": followup => followup?.currentSugar?.fasting,
+  "presales.ppSugar": followup => followup?.currentSugar?.pp,
+  // Retention follow-ups use `note`; keep the older `rtNotes` name for legacy records.
+  "presales.notes": followup => followup?.note || followup?.rtNotes,
+};
+
+function isRecorded(records, section, key) {
+  if (records.some(record => hasValue(record?.[section]?.[key]))) return true;
+
+  const readFollowupValue = FOLLOWUP_EQUIVALENTS[`${section}.${key}`];
+  if (!readFollowupValue) return false;
+  return records.some(record => (Array.isArray(record?.followups) ? record.followups : [])
+    .some(followup => hasValue(readFollowupValue(followup))));
+}
+
 export function getMissingCallDetails(details) {
+  // Older data can contain more than one consultation document. A detail is
+  // missing only when it is absent from every saved document and follow-up.
+  const records = (Array.isArray(details) ? details : [details]).filter(Boolean);
   return Object.fromEntries(Object.entries(CALL_DETAIL_FIELDS).map(([section, fields]) => [
     section,
-    fields.filter(([key]) => !hasValue(details?.[section]?.[key])).map(([, label]) => label),
+    fields.filter(([key]) => !isRecorded(records, section, key)).map(([, label]) => label),
   ]));
 }
 

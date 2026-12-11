@@ -3,8 +3,10 @@ import { render, screen, fireEvent, act, within } from "@testing-library/react";
 import axios from "axios";
 
 jest.mock("axios", () => ({ create: jest.fn(), get: jest.fn(), post: jest.fn() }));
-jest.mock("./CallBriefCard", () => ({ onViewMissingDetails, missingDetailsOpen }) => <div>
+jest.mock("./CallBriefCard", () => ({ brief, onLog, onViewMissingDetails, missingDetailsOpen }) => <div>
   Saved brief loaded
+  {brief.savedOutcome && <span>Outcome: {brief.savedOutcome.label}</span>}
+  <button type="button" onClick={() => onLog({ label: "Call back" })}>Log call back</button>
   <button type="button" onClick={onViewMissingDetails}>{missingDetailsOpen ? "Hide missing details" : "View missing details"}</button>
 </div>);
 axios.create.mockReturnValue(axios);
@@ -21,6 +23,18 @@ beforeEach(() => {
 afterEach(() => {
   jest.useRealTimers();
   sessionStorage.clear();
+});
+
+test.each([
+  ["menubar permission", { permissions: { menubar: { "ai-brief": true } } }],
+  ["navbar permission", { permissions: { navbar: { "ai-brief": true } } }],
+  ["admin role", { role: "admin" }],
+  ["super admin role", { role: "Super Admin" }],
+  ["developer role", { role: "developer" }],
+])("shows the call brief button for %s", (_name, user) => {
+  sessionStorage.setItem("user", JSON.stringify(user));
+  render(<PatientAnalysisPanel customerId="123" />);
+  expect(screen.getByRole("button", { name: /patient call brief/i })).toBeTruthy();
 });
 
 test("consultation permission alone hides the AI button and makes no requests", () => {
@@ -242,6 +256,50 @@ test("keeps both refresh actions disabled when saved outputs have no new activit
   expect(screen.getByRole("button", { name: /refresh source history/i }).disabled).toBe(true);
 });
 
+test("opening the panel generates missing outputs once when the pipeline is ready", async () => {
+  axios.get.mockImplementation(async url => ({ data: {
+    pipelineStatus: { status: "ready", pendingCount: 0 },
+    ...(url.includes("call-briefs") ? { brief: null } : { analysis: null }),
+  } }));
+  axios.post.mockResolvedValue({ data: { status: "unchanged" } });
+  render(<PatientAnalysisPanel customerId="123" />);
+
+  await openPanel();
+  await act(async () => { jest.advanceTimersByTime(0); });
+  expect(axios.post.mock.calls.map(([url]) => url).sort()).toEqual([
+    "/api/call-briefs/customer%3A123/refresh",
+    "/api/v1/patients/customer%3A123/analysis",
+  ]);
+
+  fireEvent.click(screen.getByRole("button", { name: /^close$/i }));
+  await openPanel();
+  await act(async () => { jest.advanceTimersByTime(0); });
+  expect(axios.post).toHaveBeenCalledTimes(2);
+});
+
+test("opening a retryable fallback refreshes it once but a valid brief stays read-only", async () => {
+  let retryRecommended = true;
+  axios.get.mockImplementation(async url => ({ data: {
+    pipelineStatus: { status: "ready", pendingCount: 0 },
+    ...(url.includes("call-briefs")
+      ? { brief: { version: 4, retryRecommended, fallbackReason: retryRecommended ? "model_unavailable" : null } }
+      : { analysis: { version: 2, summary: {} } }),
+  } }));
+  axios.post.mockResolvedValue({ data: { status: "unchanged" } });
+  render(<PatientAnalysisPanel customerId="123" />);
+
+  await openPanel();
+  await act(async () => { jest.advanceTimersByTime(0); });
+  expect(axios.post).toHaveBeenCalledTimes(1);
+  expect(axios.post.mock.calls[0][0]).toBe("/api/call-briefs/customer%3A123/refresh");
+
+  fireEvent.click(screen.getByRole("button", { name: /^close$/i }));
+  retryRecommended = false;
+  await openPanel();
+  await act(async () => { jest.advanceTimersByTime(0); });
+  expect(axios.post).toHaveBeenCalledTimes(1);
+});
+
 test("manual request deferred by a newly arrived call exits loading without a job ID error", async () => {
   axios.get.mockResolvedValue({ data: { brief: null, analysis: null } });
   axios.post.mockResolvedValue({ data: { status: "waiting_for_transcript", pipelineStatus: { status: "retrying", pendingCount: 1 } } });
@@ -317,4 +375,119 @@ test("completed job without saved analysis reports a missing result instead of s
   await openPanel(); await startSource();
   expect(screen.getByText(/job finished without a saved result/)).toBeTruthy();
   expect(screen.queryByRole("progressbar")).toBeNull();
+});
+
+const advancePolls = async count => {
+  for (let i = 0; i < count; i++) await act(async () => { jest.advanceTimersByTime(3000); });
+};
+
+test.each(["queued", "summarizing"])("shows a brief saved while its job still reads %s", async status => {
+  let saved = false;
+  axios.get.mockImplementation(async url => url.includes("/jobs/")
+    ? { data: { job: { status } } }
+    : { data: { brief: saved ? { version: 1 } : null, analysis: null } });
+  axios.post.mockResolvedValue({ data: { job: { jobId: "lagging-job" } } });
+  render(<PatientAnalysisPanel customerId="123" />);
+  await openPanel();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /prepare call brief/i })); });
+  saved = true;
+  await advancePolls(3);
+  expect(screen.getByText("Saved brief loaded")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /preparing/i })).toBeNull();
+  expect(screen.queryByText(/Call brief:/)).toBeNull();
+  const requests = axios.get.mock.calls.length;
+  await advancePolls(5);
+  expect(axios.get).toHaveBeenCalledTimes(requests);
+});
+
+test("an unchanged old brief or a failed saved-result check does not end a pending refresh", async () => {
+  let failReads = false;
+  let version = 1;
+  axios.get.mockImplementation(async url => {
+    if (url.includes("/jobs/")) return { data: { job: { status: "queued" } } };
+    if (failReads) throw new Error("Temporary read failure");
+    return { data: { brief: { version, hasNewActivity: version === 1 }, analysis: null } };
+  });
+  axios.post.mockResolvedValue({ data: { job: { jobId: "refresh-job" } } });
+  render(<PatientAnalysisPanel customerId="123" />);
+  await openPanel();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /refresh call brief/i })); });
+  await advancePolls(3);
+  expect(screen.getByText(/Queued—waiting for processing/)).toBeTruthy();
+  failReads = true;
+  await advancePolls(3);
+  expect(screen.getByText(/Queued—waiting for processing/)).toBeTruthy();
+  expect(screen.queryByText("Temporary read failure")).toBeNull();
+  failReads = false;
+  version = 2;
+  await advancePolls(3);
+  expect(screen.queryByText(/Queued—waiting for processing/)).toBeNull();
+});
+
+test("a brief requested before an outcome was saved does not undo it", async () => {
+  let serverLabel = "Not interested";
+  let holdBrief = false;
+  let releaseBrief;
+  const reply = label => ({ data: { brief: { version: 2, hasNewActivity: true, savedOutcome: { label } }, analysis: null } });
+  axios.get.mockImplementation(url => {
+    if (url.includes("/jobs/")) return Promise.resolve({ data: { job: { status: "queued" } } });
+    if (holdBrief && url.includes("/call-briefs/")) {
+      const stale = reply(serverLabel);
+      return new Promise(resolve => { releaseBrief = () => resolve(stale); });
+    }
+    return Promise.resolve(reply(serverLabel));
+  });
+  axios.post.mockImplementation(async url => url.includes("/outcome")
+    ? { data: { outcome: { label: "Call back" } } }
+    : { data: { job: { jobId: "refresh-job" } } });
+  render(<PatientAnalysisPanel customerId="123" />);
+  await openPanel();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /refresh call brief/i })); });
+  holdBrief = true;
+  await advancePolls(3);
+  expect(releaseBrief).toBeDefined();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Log call back" })); });
+  await act(async () => { releaseBrief(); });
+  expect(screen.getByText("Outcome: Call back")).toBeTruthy();
+
+  // A reply requested after the save is current again, for example another agent's change.
+  holdBrief = false;
+  serverLabel = "Sales done";
+  await advancePolls(4);
+  expect(screen.getByText("Outcome: Sales done")).toBeTruthy();
+});
+
+test.each(["hasNewActivity", "retryRecommended", "needsRefresh"])("keeps waiting when the newer brief is marked %s", async flag => {
+  let brief = { version: 1, hasNewActivity: true };
+  axios.get.mockImplementation(async url => url.includes("/jobs/")
+    ? { data: { job: { status: "queued" } } }
+    : { data: { brief, analysis: null } });
+  axios.post.mockResolvedValue({ data: { job: { jobId: "refresh-job" } } });
+  render(<PatientAnalysisPanel customerId="123" />);
+  await openPanel();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /refresh call brief/i })); });
+  brief = { version: 2, [flag]: true };
+  await advancePolls(3);
+  expect(screen.getByText(/Queued—waiting for processing/)).toBeTruthy();
+  brief = { version: 3 };
+  await advancePolls(3);
+  expect(screen.queryByText(/Queued—waiting for processing/)).toBeNull();
+});
+
+test("a failed status check shows no error when a newer fallback brief was saved", async () => {
+  let brief = { version: 1, hasNewActivity: true };
+  axios.get.mockImplementation(async url => {
+    if (url.includes("/jobs/")) {
+      brief = { version: 2, retryRecommended: true };
+      throw Object.assign(new Error("Network Error"), { response: { data: { message: "job_not_found" } } });
+    }
+    return { data: { brief, analysis: null } };
+  });
+  axios.post.mockResolvedValue({ data: { job: { jobId: "refresh-job" } } });
+  render(<PatientAnalysisPanel customerId="123" />);
+  await openPanel();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /refresh call brief/i })); });
+  await advancePolls(1);
+  expect(screen.queryByText("job_not_found")).toBeNull();
+  expect(screen.queryByText(/Call brief:/)).toBeNull();
 });

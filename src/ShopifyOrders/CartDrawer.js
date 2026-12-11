@@ -188,6 +188,8 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
   const [repunchLocked, setRepunchLocked] = useState(false);
   const [prefillWarning, setPrefillWarning] = useState("");
   const repunchPrefilled = React.useRef(false);
+  const repunchUserEdits = React.useRef({ payment: false, discount: false });
+  const [repunchDefaults, setRepunchDefaults] = useState(null);
   const submittingRepunch = React.useRef(false);
   const [activeSection, setActiveSection] = useState("ordering");
   const [products, setProducts] = useState([]);
@@ -294,7 +296,24 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
       withCredentials: true,
       signal: controller.signal,
     }).then(({ data }) => {
-      if (!controller.signal.aborted) dispatch(setTrustedCustomerIdentity(data));
+      if (controller.signal.aborted) return;
+      dispatch(setTrustedCustomerIdentity(data));
+      const originalDiscount = Number(data?.appliedDiscount);
+      const discountPercent = data?.discountPercent == null ? null : Number(data.discountPercent);
+      const defaults = {
+        paymentMethod: ["COD", "Prepaid", "Partial Paid"].includes(data?.paymentMethod) ? data.paymentMethod : "",
+        appliedDiscount: Number.isFinite(originalDiscount) && originalDiscount >= 0 ? originalDiscount : 0,
+        discountPercent: Number.isFinite(discountPercent) && discountPercent >= 0 && discountPercent <= 100 ? discountPercent : null,
+      };
+      setRepunchDefaults(defaults);
+      if (!repunchUserEdits.current.payment && defaults.paymentMethod) {
+        dispatch(setPaymentMethod(data.paymentMethod));
+      }
+      if (!repunchUserEdits.current.discount) {
+        const percentage = defaults.discountPercent;
+        dispatch(setDiscountType(percentage !== null && defaults.appliedDiscount > 0 ? "percentage" : "amount"));
+        dispatch(setDiscountValue(percentage !== null && defaults.appliedDiscount > 0 ? String(Number(percentage.toFixed(4))) : defaults.appliedDiscount > 0 ? String(defaults.appliedDiscount) : ""));
+      }
     }).catch((error) => {
       if (!controller.signal.aborted) setRepunchError(error.response?.data?.message || "Unable to verify the original Shopify customer.");
     }).finally(() => {
@@ -463,15 +482,27 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     // Clear payment link & transaction
     dispatch(setRazorpayLink(""));
     dispatch(setTransactionId(""));
-    // Reset payment method
-    dispatch(setPaymentMethod("Prepaid"));
+    // Reset a Repunch checkout back to its verified original-order defaults.
+    repunchUserEdits.current = { payment: false, discount: false };
+    dispatch(setPaymentMethod(repunchSource ? repunchDefaults?.paymentMethod || "Prepaid" : "Prepaid"));
     // Clear shipping
     dispatch(setShippingInput(""));
     dispatch(setShippingCost(0));
-    // Clear discount
-    dispatch(setDiscountValue(""));
+    // Clear the calculated discount until products are added back; the Repunch percentage is reapplied to the new cart.
     dispatch(setAppliedDiscount(0));
-    dispatch(setDiscountType("percentage"));
+    const originalDiscountPercent = repunchSource && repunchDefaults?.appliedDiscount > 0
+      ? repunchDefaults.discountPercent
+      : null;
+    if (originalDiscountPercent !== null && originalDiscountPercent !== undefined) {
+      dispatch(setDiscountType("percentage"));
+      dispatch(setDiscountValue(String(Number(originalDiscountPercent.toFixed(4)))));
+    } else if (repunchSource && repunchDefaults?.appliedDiscount > 0) {
+      dispatch(setDiscountType("amount"));
+      dispatch(setDiscountValue(String(repunchDefaults.appliedDiscount)));
+    } else {
+      dispatch(setDiscountValue(""));
+      dispatch(setDiscountType("percentage"));
+    }
 
     // 2. Clear local states
     setNewCustomerFirstName("");
@@ -511,6 +542,15 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
 
   const subTotal = roundMoney(calculateSubTotal());
   const finalTotal = roundMoney(subTotal + roundMoney(shippingCost) - roundMoney(appliedDiscount));
+  const repunchDiscountCoversTotal = Boolean(repunchSource) && cart.length > 0 && appliedDiscount > 0 && finalTotal <= 0;
+
+  useEffect(() => {
+    if (!repunchSource || !repunchDefaults || repunchUserEdits.current.discount) return;
+    const discount = repunchDefaults.discountPercent !== null
+      ? subTotal * repunchDefaults.discountPercent / 100
+      : Math.min(repunchDefaults.appliedDiscount, subTotal);
+    dispatch(setAppliedDiscount(roundMoney(discount)));
+  }, [dispatch, repunchDefaults, repunchSource, subTotal]);
 
   // ----- DISCOUNT LOGIC -----
   const handleOpenDiscountModal = () => {
@@ -1379,6 +1419,13 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
           <Typography variant="h6">Repunch Order</Typography>
           <Typography variant="body2">Original RTO: <strong>{repunchSource.orderName}</strong></Typography>
           <Typography variant="caption" color="text.secondary">Review products, address, discount and payment before placing the replacement. Use the existing discount control to set the required amount, including ₹1.</Typography>
+          <Alert severity="info" sx={{ mt: 1 }}>
+            {repunchIdentityLoading
+              ? "Checking original order defaults. Payment or discount edits you make now will be kept."
+              : repunchDefaults
+                ? `From original order: ${repunchDefaults.paymentMethod || "payment mode unavailable"} · ${repunchDefaults.appliedDiscount > 0 ? repunchDefaults.discountPercent !== null ? `${Number(repunchDefaults.discountPercent.toFixed(4))}% discount` : `₹${repunchDefaults.appliedDiscount.toFixed(2)} discount` : "no discount"}. Verify before placing.`
+                : "Original payment and discount defaults could not be loaded. Check them before placing."}
+          </Alert>
           {prefillWarning && <Alert severity="warning" sx={{ mt: 1 }}>{prefillWarning}</Alert>}
         </Box>}
         {/* Section Tabs + always-visible Delete icon */}
@@ -1778,11 +1825,10 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                       fullWidth
                       size="small"
                       value={discountType}
-                      onChange={(e) =>
-                        dispatch(
-                          setDiscountType(e.target.value)
-                        )
-                      }
+                      onChange={(e) => {
+                        if (repunchSource) repunchUserEdits.current.discount = true;
+                        dispatch(setDiscountType(e.target.value));
+                      }}
                     >
                       <MenuItem value="amount">Amount</MenuItem>
                       <MenuItem value="percentage">
@@ -1795,11 +1841,10 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                       fullWidth
                       type="number"
                       value={discountValue}
-                      onChange={(e) =>
-                        dispatch(
-                          setDiscountValue(e.target.value)
-                        )
-                      }
+                      onChange={(e) => {
+                        if (repunchSource) repunchUserEdits.current.discount = true;
+                        dispatch(setDiscountValue(e.target.value));
+                      }}
                       placeholder={
                         discountType === "amount"
                           ? "Discount (₹)"
@@ -2533,7 +2578,10 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                   <Select
                     displayEmpty
                     value={paymentMethod || ""}
-                    onChange={(e) => dispatch(setPaymentMethod(e.target.value))}
+                    onChange={(e) => {
+                      if (repunchSource) repunchUserEdits.current.payment = true;
+                      dispatch(setPaymentMethod(e.target.value));
+                    }}
                     fullWidth
                     sx={{ mb: 2 }}
                     size="small"
@@ -2622,6 +2670,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
                     </>
                   )}
                   {repunchError && <Alert severity="error" sx={{ mb: 2 }}>{repunchError}</Alert>}
+                  {repunchDiscountCoversTotal && <Alert severity="warning" sx={{ mb: 2 }}>The discount is equal to or greater than the cart total. Reduce the discount or add products before placing this repunch.</Alert>}
                   {paymentMethod && (
                     <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
                       <Button

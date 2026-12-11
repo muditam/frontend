@@ -34,6 +34,7 @@ const FEATURE_ENABLED = String(process.env.REACT_APP_PATIENT_ANALYSIS_ENABLED ||
 
 const POLL_LIMIT_MS = 5 * 60 * 1000;
 const FOREGROUND_LIMIT_MS = 30 * 1000;
+const SAVED_CHECK_EVERY_POLLS = 3;
 const pendingJob = job => job && ["queued", "waiting", "prioritized", "paused", "waiting-children", "delayed", "active", "summarizing", "requesting"].includes(job.status);
 function waitForPoll(signal) {
   return new Promise((resolve, reject) => {
@@ -226,6 +227,13 @@ function SummaryView({ analysis, pending = false }) {
   );
 }
 
+// The same rule as the LMS (requireAnyPermission): the permission under either menu, or an admin role.
+const mayUseBrief = user => {
+  const role = String(user?.role || "").trim().toLowerCase().replace(/[\s_]+/g, "-").replace(/-+/g, "-");
+  return ["admin", "super-admin", "superadmin", "developer"].includes(role)
+    || user?.permissions?.menubar?.["ai-brief"] === true || user?.permissions?.navbar?.["ai-brief"] === true;
+};
+
 export default function PatientAnalysisPanel({ customerId, patientId: explicitPatientId, inline = false }) {
   const [open, setOpen] = useState(false);
   const [analysis, setAnalysis] = useState(null);
@@ -249,10 +257,14 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
   }, []);
   const controllers = useRef(new Set());
   const running = useRef({});
+  // Automatic generation is only allowed as a direct result of opening the panel. Keep
+  // attempted output keys for this mounted panel so repeated opens cannot submit the same job.
+  const automaticAttempts = useRef(new Set());
   const patientId = explicitPatientId || (customerId ? `customer:${customerId}` : "");
   const detailsRecordId = customerId || patientId.split(":").slice(1).join(":");
   const currentPatient = useRef(patientId);
   currentPatient.current = patientId;
+  const lastSave = useRef({ count: 0 });
 
   const stopPolling = useCallback(() => {
     controllers.current.forEach(controller => controller.abort());
@@ -272,12 +284,19 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
 
   const loadBrief = useCallback(async (signal) => {
     if (!patientId) return;
+    const savesBefore = lastSave.current.count;
     const { data } = await api.get(`/api/call-briefs/${encodeURIComponent(patientId)}`, { signal });
+    let next = data?.brief || null;
+    // An outcome saved while this request was in flight is newer than the reply.
+    const save = lastSave.current;
+    if (next && save.count > savesBefore && save.patientId === patientId && save.version === next.version) {
+      next = { ...next, savedOutcome: save.outcome };
+    }
     if (!signal?.aborted && currentPatient.current === patientId) {
-      setBrief(data?.brief || null);
+      setBrief(next);
       receivePipeline("brief", data?.pipelineStatus);
     }
-    return data?.brief || null;
+    return next;
   }, [patientId, receivePipeline]);
 
   useEffect(() => {
@@ -339,7 +358,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
     try {
       const { data } = await api.get("/api/consultation-details", { params: { customerId: detailsRecordId }, signal: controller.signal });
       if (!controller.signal.aborted && currentPatient.current === patientId) {
-        setMissingDetails(getMissingCallDetails(data?.[0]));
+        setMissingDetails(getMissingCallDetails(data));
       }
     } catch (requestError) {
       if (!controller.signal.aborted) setMissingDetailsError("Could not load the saved form details. Please try again.");
@@ -371,9 +390,34 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
       const requestError = analysisResult.reason;
       setError(requestError?.response?.data?.message || "Source history is unavailable");
     }
+
+    // Opening Patient call brief is the only automatic trigger. A current saved result is
+    // read-only; generate only a missing output or refresh a stale/retryable brief.
+    const triggerIfNeeded = (kind, saved, shouldRefresh = false) => {
+      const status = pipelineRef.current[kind]?.status;
+      if (status !== "ready" || (saved && !shouldRefresh)) return;
+      const identity = saved
+        ? `${saved.version || saved.generatedAt || "saved"}:${saved.fallbackReason || "new-activity"}`
+        : "missing";
+      const attemptKey = `${patientId}:${kind}:${identity}`;
+      if (automaticAttempts.current.has(attemptKey)) return;
+      automaticAttempts.current.add(attemptKey);
+      void runGeneration(kind, saved);
+    };
+
+    if (analysisResult.status === "fulfilled") {
+      triggerIfNeeded("analysis", analysisResult.value);
+    }
+    if (briefResult.status === "fulfilled") {
+      const savedBrief = briefResult.value;
+      triggerIfNeeded("brief", savedBrief,
+        savedBrief?.retryRecommended === true
+        || savedBrief?.hasNewActivity === true
+        || savedBrief?.needsRefresh === true);
+    }
   };
 
-  const runGeneration = async (kind) => {
+  async function runGeneration(kind, previousOverride) {
     if (running.current[kind]) return;
     const controller = new AbortController();
     const { signal } = controller;
@@ -382,11 +426,15 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
     const isBrief = kind === "brief";
     const setBusy = isBrief ? setBriefLoading : setLoading;
     const load = isBrief ? loadBrief : loadCurrent;
-    const previous = isBrief ? brief : analysis;
+    const previous = previousOverride === undefined ? (isBrief ? brief : analysis) : previousOverride;
     const base = isBrief ? `/api/call-briefs/${encodeURIComponent(patientId)}`
       : `/api/v1/patients/${encodeURIComponent(patientId)}/analysis`;
     const existingJobId = pendingJob(jobs[kind]) ? jobs[kind].jobId : null;
     const updateJob = patch => setJobs(current => ({ ...current, [kind]: { ...current[kind], ...patch } }));
+    const isNewResult = saved => Boolean(saved) && (!previous || saved.version !== previous.version || saved.generatedAt !== previous.generatedAt);
+    // A newer result can still be a fallback or miss recent activity. It is shown, but only an
+    // up-to-date one may end the wait for this job.
+    const isFinalResult = saved => isNewResult(saved) && !saved.hasNewActivity && !saved.retryRecommended && !saved.needsRefresh;
     updateJob({ jobId: existingJobId, status: existingJobId ? "queued" : "requesting", background: false, paused: false });
     setBusy(true);
     setError("");
@@ -410,6 +458,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
       if (!jobId) throw new Error("Generation job was not created. Please try again.");
       updateJob({ jobId, status: "queued" });
       const deadline = Date.now() + POLL_LIMIT_MS;
+      let polls = 0;
       while (!signal.aborted && Date.now() < deadline) {
         const response = await api.get(`${base}/jobs/${encodeURIComponent(jobId)}`, { signal });
         if (signal.aborted) return;
@@ -426,6 +475,13 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
           return;
         }
         if (state === "failed") throw new Error(currentJob?.errorMessage || currentJob?.failedReason || "Generation failed");
+        // The result can be saved while this job still reads as pending, for example when another
+        // run produced it and this one is waiting to retry. A failed check is retried later.
+        if (++polls % SAVED_CHECK_EVERY_POLLS === 0) {
+          const saved = await load(signal).catch(() => null);
+          if (signal.aborted) return;
+          if (isFinalResult(saved)) { updateJob({ status: "completed" }); return; }
+        }
         await waitForPoll(signal);
       }
       if (!signal.aborted) updateJob({ background: true, paused: true });
@@ -433,9 +489,11 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
       if (signal.aborted) return;
       // A job can finish after its status request fails, or be pruned from Redis. Check the saved
       // result before reporting an error, but don't mistake an unchanged old card for success.
+      // Any newer card counts here, flagged or not: checking stops either way, so an error beside
+      // a freshly saved fallback card would only mislead.
       try {
         const saved = await load(signal);
-        if (saved && (!previous || saved.version !== previous.version || saved.generatedAt !== previous.generatedAt)) { updateJob({ status: "completed" }); return; }
+        if (isNewResult(saved)) { updateJob({ status: "completed" }); return; }
       } catch (_) { /* Keep the original error if reading the saved result also fails. */ }
       if (!signal.aborted) {
         updateJob({ status: "failed" });
@@ -449,7 +507,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
         setBusy(false);
       }
     }
-  };
+  }
 
 
   // Saved outputs stay visible. Read-only checks never start generation and stop on close,
@@ -478,7 +536,10 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
   const saveOutcome = async (outcome) => {
     setError("");
     try {
-      await api.post(`/api/call-briefs/${encodeURIComponent(patientId)}/outcome`, { ...outcome, briefVersion: brief?.version });
+      const { data } = await api.post(`/api/call-briefs/${encodeURIComponent(patientId)}/outcome`, { ...outcome, briefVersion: brief?.version });
+      lastSave.current = { count: lastSave.current.count + 1, patientId, version: brief?.version, outcome: data.outcome };
+      setBrief(current => current && current.version === brief?.version ? { ...current, savedOutcome: data.outcome } : current);
+      return data.outcome;
     } catch (requestError) {
       const message = requestError?.response?.data?.message || "Unable to save outcome";
       setError(message);
@@ -490,7 +551,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
   const waitingForTranscript = states.some(value => value?.pendingCount > 0);
   const retryingTranscript = states.some(value => value?.status === "retrying");
   const updatingOutputs = !waitingForTranscript && states.some(value => value?.status === "updating");
-  const briefHasNewActivity = !brief || brief.hasNewActivity === true || brief.needsRefresh === true || pipeline.brief?.status === "updating";
+  const briefHasNewActivity = !brief || brief.retryRecommended === true || brief.hasNewActivity === true || brief.needsRefresh === true || pipeline.brief?.status === "updating";
   const analysisHasNewActivity = !analysis || pipeline.analysis?.status === "updating";
   const missingDetailItems = missingDetails
     ? [
@@ -502,7 +563,7 @@ export default function PatientAnalysisPanel({ customerId, patientId: explicitPa
   let canUseBrief = false;
   try {
     const user = JSON.parse(sessionStorage.getItem("user") || "{}");
-    canUseBrief = user?.permissions?.menubar?.["ai-brief"] === true;
+    canUseBrief = mayUseBrief(user);
   } catch {
     // Missing or invalid session data must not expose the feature.
   }
