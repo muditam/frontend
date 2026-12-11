@@ -43,7 +43,10 @@ export function briefHighlights(brief) {
     const text = typeof card?.text === "string" ? card.text.trim() : "";
     const key = text.replace(/\s+/g, " ").toLowerCase();
     const semanticKey = eventKey(card, text);
-    if (!text || seen.has(key) || (semanticKey && seenEvents.has(semanticKey)) || cards.length === 3) return;
+    const nonActionable = /^(?:see|check|view|open|review|refer to)\b.*\b(?:source history|patient record|lms record|history|details?|record)\b/i.test(text)
+      || /^refresh\b.*\b(?:details?|history|record|latest)\b/i.test(text)
+      || /^(?:details?|information|data)\s+(?:unavailable|not available|below)$/i.test(text);
+    if (!text || nonActionable || seen.has(key) || (semanticKey && seenEvents.has(semanticKey)) || cards.length === 3) return;
     seen.add(key);
     if (semanticKey) seenEvents.add(semanticKey);
     cards.push({ ...card, text });
@@ -75,6 +78,12 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
   if (!brief) return null;
   const meta = DECISION_META[brief.decision] || DECISION_META.CALL_NOW;
   const showScript = brief.decision !== "DO_NOT_CALL" && brief.confidence !== "low";
+  const isSafetyCard = brief.fallbackReason === "safety"
+    || brief.scenario?.id === "SIDE_EFFECT_SAFETY";
+  const showAgentGuidance = brief.decision !== "DO_NOT_CALL"
+    && Boolean(brief.scenario)
+    && brief.agentActions?.length > 0;
+  const showOnCall = showScript || showAgentGuidance;
   const callFacts = briefHighlights(brief);
   const key = `${brief.patientId || brief.patient?.name}:${brief.version}`;
   const recorded = brief.savedOutcome;
@@ -162,15 +171,17 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
             </div>
           ))}
         </dl>}
-        {brief.confidence === "low" && (
+        {isSafetyCard ? (
+          <div className="cb-warn">Safety alert{brief.gaps?.length ? `: ${brief.gaps.join(", ")}` : ""}. Confirm the reported details and follow the doctor-routing steps below.</div>
+        ) : brief.confidence === "low" && (
           <div className="cb-warn">Card not reliable{brief.gaps?.length ? `: ${brief.gaps.join(", ")}` : ""}. Check the lead history before calling.</div>
         )}
       </section>
 
-      {showScript && (
+      {showOnCall && (
         <section className="cb-zone">
           <div className="cb-zone-label">On the call</div>
-          {brief.opener && (
+          {showScript && brief.opener && (
             <div className="cb-say">
               <span className="cb-say-label">{meta.sayLabel}</span>
               <p>{brief.opener}</p>
@@ -186,17 +197,17 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
               })}
             </ol>
           )}
-          {brief.scenarioFocus?.text && !brief.offer && (
+          {brief.scenarioFocus?.text && (!brief.offer || showAgentGuidance) && (
             <div className="cb-offer cb-scenario-focus"><span>{brief.scenarioFocus.label || 'Focus'}</span><b>{brief.scenarioFocus.text}</b></div>
           )}
-          {brief.offer && (
+          {showScript && brief.offer && (
             <div className="cb-offer">
               <span>Offer</span>
               <b>{brief.offer.product} {brief.offer.pack}</b>
               <span>{brief.offer.basis === "last_order" ? "same as last order" : "as advised in consultation"}{!brief.scenario ? ' · no extra discount' : ''}</span>
             </div>
           )}
-          {brief.ifTheySay?.length > 0 && (
+          {showScript && brief.ifTheySay?.length > 0 && (
             <div className="cb-ifsay">
               <span className="cb-mini">If they say</span>
               {brief.ifTheySay.slice(0, 2).map((o, i) => (
