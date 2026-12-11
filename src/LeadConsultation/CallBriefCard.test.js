@@ -294,3 +294,13 @@ test('restores Saved from the server outcome for the current brief', () => {
   expect(card.querySelector('.cb-outcome').getAttribute('aria-pressed')).toBe('true');
   expect(card.querySelector('.cb-outcome').disabled).toBe(false);
 });
+
+test.each([
+  ['no scenario', {}],
+  ['do not call', { decision: 'DO_NOT_CALL' }],
+  ['low confidence', { confidence: 'low' }],
+])('shows the three actions once on a card with %s', (_, change) => {
+  const card = renderCard({ ...brief, ...change,
+    agentActions: [{ id: 'action-1', action: 'Check the record' }, { id: 'action-2', action: 'Confirm details' }, { id: 'action-3', action: 'Agree next step' }] });
+  expect(card.querySelectorAll('.cb-agent-actions li')).toHaveLength(3);
+});
