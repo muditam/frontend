@@ -115,7 +115,7 @@ const shipmentColor = (status) => {
 };
 
 
-const RetentionSales = () => {
+const RetentionSales = ({ inactiveAgentsOnly = false }) => {
   // Only the active cursor page is held in the browser.
   const [allSales, setAllSales] = useState([]);
   const [displayedSales, setDisplayedSales] = useState([]);
@@ -129,12 +129,14 @@ const RetentionSales = () => {
   const [saleErrors, setSaleErrors] = useState({});
   const [filterOpen, setFilterOpen] = useState(false);
   const [shipmentStatusError, setShipmentStatusError] = useState("");
+  const [inactiveAgentOptions, setInactiveAgentOptions] = useState([]);
+  const [totalLeadsCount, setTotalLeadsCount] = useState(null);
   const [loading, setLoading] = useState(false);
   const shipmentRequestId = useRef(0);
   const fetchRequestId = useRef(0);
   const salesAbortController = useRef(null);
   const [activeFilters, setActiveFilters] = useState({
-    dateFrom: "", dateTo: "", name: "", contactNumber: "", productsOrdered: [],
+    dateFrom: "", dateTo: "", name: "", contactNumber: "", orderCreatedBy: "", productsOrdered: [],
     dosageOrdered: "", modeOfPayment: "", shipmentStatus: [],
   });
   const [filters, setFilters] = useState({
@@ -142,6 +144,7 @@ const RetentionSales = () => {
     dateTo: "",
     name: "",
     contactNumber: "",
+    orderCreatedBy: "",
     productsOrdered: [],
     dosageOrdered: "",
     modeOfPayment: "",
@@ -172,12 +175,14 @@ const RetentionSales = () => {
       const params = {
         limit: pageSize,
         shipmentMode: "local",
+        ...(inactiveAgentsOnly ? { inactiveAgentsOnly: "true" } : {}),
         ...(cursor ? { cursor } : {}),
         ...(loggedInUser?.role === "Retention Agent" ? { orderCreatedBy: loggedInUser.fullName } : {}),
         ...(filtersToApply.dateFrom ? { dateFrom: filtersToApply.dateFrom } : {}),
         ...(filtersToApply.dateTo ? { dateTo: filtersToApply.dateTo } : {}),
         ...(filtersToApply.name ? { name: filtersToApply.name } : {}),
         ...(filtersToApply.contactNumber ? { contactNumber: filtersToApply.contactNumber } : {}),
+        ...(filtersToApply.orderCreatedBy ? { orderCreatedBy: filtersToApply.orderCreatedBy } : {}),
         ...(filtersToApply.dosageOrdered ? { dosageOrdered: filtersToApply.dosageOrdered } : {}),
         ...(filtersToApply.modeOfPayment ? { modeOfPayment: filtersToApply.modeOfPayment } : {}),
         ...(filtersToApply.productsOrdered.length ? { productsOrdered: filtersToApply.productsOrdered } : {}),
@@ -188,6 +193,7 @@ const RetentionSales = () => {
       });
       const result = response.data;
       if (requestId !== fetchRequestId.current) return;
+      if (Number.isSafeInteger(result?.totalLeadsCount)) setTotalLeadsCount(result.totalLeadsCount);
       const data = (result?.items || []).filter((sale) => !isCancelledSale(sale));
       // An unsaved "Add New Sale" draft only exists in local state, so a
       // page/filter fetch would otherwise silently drop it. Carry it forward.
@@ -218,6 +224,19 @@ const RetentionSales = () => {
     }
     return () => salesAbortController.current?.abort();
   }, []);
+
+  useEffect(() => {
+    if (!inactiveAgentsOnly) return undefined;
+    const controller = new AbortController();
+    api.get("/api/retention-sales/inactive-agents", { signal: controller.signal, timeout: 7000 })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setInactiveAgentOptions(Array.isArray(data?.agents) ? data.agents : []);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) console.warn("Could not load inactive retention agent options:", error.message);
+      });
+    return () => controller.abort();
+  }, [inactiveAgentsOnly]);
 
   const handleInputChange = (e, id, field) => {
     setEditedSales((prev) => ({
@@ -307,6 +326,7 @@ const RetentionSales = () => {
       date: new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().split("T")[0],
       name: "",
       contactNumber: "",
+      orderCreatedBy: "",
       productsOrdered: [],
       dosageOrdered: "",
       amountPaid: 0,
@@ -546,24 +566,59 @@ const RetentionSales = () => {
         color: "black",
         marginBottom: 2,
       }}>
-        Retention Sales
+        {inactiveAgentsOnly ? "Inactive Sales Sheet" : "Retention Sales"}
       </Typography>
-      <Button
+      {!inactiveAgentsOnly && <Button
         variant="contained"
         startIcon={<AddCircle />}
         sx={{ mb: 2, backgroundColor: "black" }}
         onClick={handleAddSale}
       >
         Add New Sale
-      </Button>
-      <Button
+      </Button>}
+      {!inactiveAgentsOnly && <Button
         variant="contained"
         sx={{ mb: 2, ml: 2, backgroundColor: "black" }}
         startIcon={<TuneIcon />}
         onClick={() => setFilterOpen(true)}
       >
         Filter
-      </Button>
+      </Button>}
+
+      {inactiveAgentsOnly && (
+        <Box sx={{
+          mb: 2, p: { xs: 1.5, md: 2 }, border: "1px solid #dce3ec", borderRadius: 2,
+          backgroundColor: "#f8fafc", display: "grid",
+          gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(180px, 1fr))", lg: "1.4fr 1.2fr 1.2fr 1.2fr auto auto" },
+          gap: 1.25, alignItems: "center",
+        }}>
+          <TextField size="small" label="Customer name" value={filters.name}
+            onChange={(e) => setFilters((prev) => ({ ...prev, name: e.target.value }))} />
+          <TextField size="small" label="Phone number" value={filters.contactNumber}
+            onChange={(e) => setFilters((prev) => ({ ...prev, contactNumber: e.target.value }))} />
+          <FormControl size="small">
+            <InputLabel id="inactive-sales-agent-label">Order created by</InputLabel>
+            <Select labelId="inactive-sales-agent-label" label="Order created by" value={filters.orderCreatedBy}
+              onChange={(e) => setFilters((prev) => ({ ...prev, orderCreatedBy: e.target.value }))}>
+              <MenuItem value="">All inactive agents</MenuItem>
+              {inactiveAgentOptions.map((agentName) => <MenuItem key={agentName} value={agentName}>{agentName}</MenuItem>)}
+            </Select>
+          </FormControl>
+          <FormControl size="small">
+            <InputLabel id="inactive-sales-shipment-label">Shipment status</InputLabel>
+            <Select labelId="inactive-sales-shipment-label" label="Shipment status" multiple
+              value={filters.shipmentStatus || []}
+              onChange={(e) => setFilters((prev) => ({ ...prev, shipmentStatus: e.target.value }))}
+              renderValue={(selected) => selected.join(", ")}>
+              {shipmentStatusOptions.map((status) => <MenuItem key={status} value={status}>{status}</MenuItem>)}
+            </Select>
+          </FormControl>
+          <Button variant="contained" disabled={loading} onClick={() => applyFilters(filters)}
+            sx={{ backgroundColor: "#17263f", minHeight: 40 }}>Search</Button>
+          <Button variant="outlined" disabled={loading} onClick={resetFilters}
+            sx={{ minHeight: 40, color: "#17263f", borderColor: "#cbd5e1" }}>Clear</Button>
+        </Box>
+      )}
 
       {shipmentStatusError && (
         <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setShipmentStatusError("")}>
@@ -573,7 +628,7 @@ const RetentionSales = () => {
 
 
 
-      <Drawer
+      {!inactiveAgentsOnly && <Drawer
         anchor="right"
         open={filterOpen}
         onClose={() => setFilterOpen(false)}
@@ -771,36 +826,47 @@ const RetentionSales = () => {
             Reset Filters
           </Button>
         </Box>
-      </Drawer>
+      </Drawer>}
 
 
-      <TableContainer component={Paper} sx={{ maxHeight: 1000 }}>
-        <Table stickyHeader aria-label="retention sales table">
-          <TableHead sx={styles.tableHead}>
+      <TableContainer component={Paper} sx={inactiveAgentsOnly ? {
+        overflowX: "auto",
+        border: "1px solid #dce3ec", borderRadius: 3,
+        boxShadow: "0 8px 24px rgba(15, 35, 65, 0.08)",
+        "&::-webkit-scrollbar": { height: 9, width: 9 },
+        "&::-webkit-scrollbar-thumb": { backgroundColor: "#c5d0df", borderRadius: 8 },
+      } : { maxHeight: 1000 }}>
+        <Table stickyHeader aria-label={inactiveAgentsOnly ? "inactive retention sales" : "retention sales table"}
+          sx={inactiveAgentsOnly ? { minWidth: 1500, tableLayout: "auto" } : undefined}>
+          <TableHead sx={inactiveAgentsOnly ? { "& .MuiTableCell-head": {
+            backgroundColor: "#17263f", color: "#fff", fontWeight: 700, fontSize: "0.78rem",
+            letterSpacing: "0.035em", textTransform: "uppercase", py: 1.6, px: 1.5,
+            borderBottom: "none", whiteSpace: "nowrap",
+          } } : styles.tableHead}>
             <TableRow>
-              <TableCell sx={styles.tableHead}>Date</TableCell>
-              <TableCell sx={styles.tableHead}>Name *</TableCell>
-              <TableCell sx={styles.tableHead}>Contact No *</TableCell>
-              <TableCell sx={styles.tableHead}>Products Ordered *</TableCell>
-              <TableCell sx={styles.tableHead}>Test Included</TableCell>
-              <TableCell sx={styles.tableHead}>Dosage Ordered *</TableCell>
-              <TableCell sx={styles.tableHead}>Amount Paid *</TableCell>
-              <TableCell sx={styles.tableHead}>Partial Payment</TableCell>
-              <TableCell sx={styles.tableHead}>Mode of Payment *</TableCell>
-              <TableCell sx={{ ...styles.tableHead, minWidth: 190 }}>Order ID</TableCell>
-              <TableCell sx={styles.tableHead}>Verification</TableCell>
-              <TableCell sx={styles.tableHead}>Shipment Status</TableCell>
-              <TableCell sx={styles.tableHead}>Order Created By *</TableCell>
-              <TableCell sx={styles.tableHead}>Remarks</TableCell>
-              <TableCell sx={styles.tableHead}>
+              <TableCell sx={inactiveAgentsOnly ? { minWidth: 125 } : styles.tableHead}>Date</TableCell>
+              <TableCell sx={inactiveAgentsOnly ? { minWidth: 180 } : styles.tableHead}>{inactiveAgentsOnly ? "Customer" : "Name *"}</TableCell>
+              <TableCell sx={inactiveAgentsOnly ? { minWidth: 145 } : styles.tableHead}>{inactiveAgentsOnly ? "Phone" : "Contact No *"}</TableCell>
+              <TableCell sx={inactiveAgentsOnly ? { minWidth: 220 } : styles.tableHead}>{inactiveAgentsOnly ? "Products" : "Products Ordered *"}</TableCell>
+              <TableCell sx={inactiveAgentsOnly ? { minWidth: 100 } : styles.tableHead}>Test Included</TableCell>
+              <TableCell sx={inactiveAgentsOnly ? { minWidth: 130 } : styles.tableHead}>{inactiveAgentsOnly ? "Dosage" : "Dosage Ordered *"}</TableCell>
+              <TableCell sx={inactiveAgentsOnly ? { minWidth: 130 } : styles.tableHead}>{inactiveAgentsOnly ? "Amount Paid" : "Amount Paid *"}</TableCell>
+              <TableCell sx={inactiveAgentsOnly ? { minWidth: 120 } : styles.tableHead}>Partial Payment</TableCell>
+              <TableCell sx={inactiveAgentsOnly ? { minWidth: 145 } : styles.tableHead}>{inactiveAgentsOnly ? "Payment Mode" : "Mode of Payment *"}</TableCell>
+              <TableCell sx={inactiveAgentsOnly ? { minWidth: 150 } : { ...styles.tableHead, minWidth: 190 }}>Order ID</TableCell>
+              <TableCell sx={inactiveAgentsOnly ? { minWidth: 120 } : styles.tableHead}>Verification</TableCell>
+              <TableCell sx={inactiveAgentsOnly ? { minWidth: 145 } : styles.tableHead}>Shipment Status</TableCell>
+              <TableCell sx={inactiveAgentsOnly ? { minWidth: 170 } : styles.tableHead}>{inactiveAgentsOnly ? "Retention Agent" : "Order Created By *"}</TableCell>
+              <TableCell sx={inactiveAgentsOnly ? { minWidth: 220 } : styles.tableHead}>Remarks</TableCell>
+              {!inactiveAgentsOnly && <TableCell sx={styles.tableHead}>
                 Actions *
-              </TableCell>
+              </TableCell>}
             </TableRow>
           </TableHead>
           <TableBody>
             {loading ? (
   <TableRow>
-    <TableCell colSpan={15} align="center">
+    <TableCell colSpan={inactiveAgentsOnly ? 14 : 15} align="center">
       <Box sx={{ py: 3, display: "flex", flexDirection: "column", alignItems: "center" }}>
         <CircularProgress size={24} />
         <Typography variant="body2" sx={{ mt: 1 }}>
@@ -811,7 +877,7 @@ const RetentionSales = () => {
   </TableRow>
 ) : currentSales.length === 0 ? (
   <TableRow>
-    <TableCell colSpan={15} align="center">
+    <TableCell colSpan={inactiveAgentsOnly ? 14 : 15} align="center">
       {hasMore ? "No matching sales on this page. Continue to the next page." : "No sales match these filters."}
     </TableCell>
   </TableRow>
@@ -825,9 +891,16 @@ const RetentionSales = () => {
               ].includes(sale.verificationMessage)
                 ? '' : sale.verificationMessage;
               return (
-              <TableRow key={sale._id}>
+              <TableRow key={sale._id} sx={inactiveAgentsOnly ? {
+                "&:nth-of-type(even)": { backgroundColor: "#f8fafc" },
+                "&:hover": { backgroundColor: "#edf4ff" },
+                "& .MuiTableCell-root": { py: 1.1, px: 1.5, fontSize: "0.84rem", color: "#334155", borderBottom: "1px solid #e8edf3" },
+                "& .MuiInputBase-input.Mui-disabled": { WebkitTextFillColor: "#334155", opacity: 1 },
+                "& .MuiOutlinedInput-root.Mui-disabled fieldset": { borderColor: "transparent" },
+              } : undefined}>
                 <TableCell>
                   <TextField
+                    disabled={inactiveAgentsOnly}
                     type="date"
                     value={editedSales[sale._id]?.date || sale.date || ""}
                     onChange={(e) => handleInputChange(e, sale._id, "date")}
@@ -837,6 +910,7 @@ const RetentionSales = () => {
                 </TableCell>
                 <TableCell style={{ whiteSpace: "nowrap", minWidth: "200px" }}>
                   <TextField
+                    disabled={inactiveAgentsOnly}
                     value={editedSales[sale._id]?.name || sale.name || ""}
                     onChange={(e) => handleInputChange(e, sale._id, "name")}
                     fullWidth
@@ -844,6 +918,7 @@ const RetentionSales = () => {
                 </TableCell>
                 <TableCell style={{ whiteSpace: "nowrap", minWidth: "150px" }}>
                   <TextField
+                    disabled={inactiveAgentsOnly}
                     value={
                       editedSales[sale._id]?.contactNumber ||
                       sale.contactNumber ||
@@ -857,6 +932,7 @@ const RetentionSales = () => {
                 </TableCell>
                 <TableCell style={{ whiteSpace: "nowrap", minWidth: "170px" }}>
                   <TextField
+                    disabled={inactiveAgentsOnly}
                     value={
                       editedSales[sale._id]?.productsOrdered ||
                       sale.productsOrdered ||
@@ -895,6 +971,7 @@ const RetentionSales = () => {
                 </TableCell>
                 <TableCell style={{ whiteSpace: "nowrap", minWidth: "170px" }}>
                   <TextField
+                    disabled={inactiveAgentsOnly}
                     value={(
                       editedSales[sale._id]?.amountPaid ??
                       (sale.upsellAmount > 0
@@ -911,6 +988,7 @@ const RetentionSales = () => {
                 </TableCell>
                 <TableCell>
                   <TextField
+                    disabled={inactiveAgentsOnly}
                     value={
                       editedSales[sale._id]?.partialPayment ??
                       sale.partialPayment ??
@@ -926,6 +1004,7 @@ const RetentionSales = () => {
                 </TableCell>
                 <TableCell>
                   <TextField
+                    disabled={inactiveAgentsOnly}
                     value={
                       editedSales[sale._id]?.modeOfPayment ||
                       sale.modeOfPayment ||
@@ -939,6 +1018,7 @@ const RetentionSales = () => {
                 </TableCell>
                 <TableCell sx={{ minWidth: 190 }}>
                   <TextField
+                    disabled={inactiveAgentsOnly}
                     size="small"
                     placeholder="Add Order ID"
                     value={editedSales[sale._id]?.orderId ?? sale.orderId ?? ""}
@@ -974,12 +1054,13 @@ const RetentionSales = () => {
                 <TableCell>{sale.orderCreatedBy}</TableCell>
                 <TableCell style={{ whiteSpace: "nowrap", minWidth: "180px" }}>
                   <TextField
+                    disabled={inactiveAgentsOnly}
                     value={editedSales[sale._id]?.remarks || sale.remarks || ""}
                     onChange={(e) => handleInputChange(e, sale._id, "remarks")}
                     fullWidth
                   />
                 </TableCell>
-                <TableCell>
+                {!inactiveAgentsOnly && <TableCell>
                   <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "nowrap" }}>
                   <Button
                     variant="contained"
@@ -999,7 +1080,7 @@ const RetentionSales = () => {
                   </IconButton>
                   </Box>
                   {saleErrors[sale._id] && <Typography variant="caption" color="error" sx={{ display: "block", mt: 0.5, minWidth: 150 }}>{saleErrors[sale._id]}</Typography>}
-                </TableCell>
+                </TableCell>}
               </TableRow>
               );
             })
@@ -1007,7 +1088,11 @@ const RetentionSales = () => {
           </TableBody>
         </Table>
       </TableContainer>
-      <TablePagination
+      {inactiveAgentsOnly ? <Box sx={{ mt: 1, px: 1.5, border: "1px solid #dce3ec", borderRadius: 2, backgroundColor: "#fff", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
+        <Typography variant="body2" sx={{ color: "#475569", fontWeight: 700, py: 1 }}>
+          Total leads: {totalLeadsCount === null ? "—" : totalLeadsCount.toLocaleString("en-IN")}
+        </Typography>
+        <TablePagination
         component="div"
         count={-1}
         page={currentPage}
@@ -1030,7 +1115,28 @@ const RetentionSales = () => {
             fontSize: "0.82rem",
           },
         }}
-      />
+        />
+      </Box> : <TablePagination
+        component="div"
+        count={-1}
+        page={currentPage}
+        rowsPerPage={rowsPerPage}
+        rowsPerPageOptions={[10, 30, 50, 100]}
+        onRowsPerPageChange={handleRowsPerPageChange}
+        onPageChange={(_, page) => page > currentPage ? handleNextPage() : handlePreviousPage()}
+        SelectProps={{ disabled: loading }}
+        backIconButtonProps={{ disabled: currentPage === 0 || loading }}
+        nextIconButtonProps={{ disabled: !hasMore || loading }}
+        labelDisplayedRows={() => `Page ${currentPage + 1} · ${displayedSales.filter(sale => !sale._isNew).length} sales`}
+        sx={{
+          mt: 1,
+          borderRadius: 2,
+          border: "1px solid #e7e2d5",
+          backgroundColor: "#fff",
+          boxShadow: "0 8px 18px rgba(17, 24, 39, 0.05)",
+          "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": { color: "#4b5563", fontSize: "0.82rem" },
+        }}
+      />}
       <Dialog open={Boolean(deleteConfirm)} onClose={() => setDeleteConfirm(null)}>
         <DialogTitle>Delete this sale?</DialogTitle>
         <DialogContent>

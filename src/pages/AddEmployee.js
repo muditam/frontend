@@ -198,6 +198,7 @@ const DEFAULT_PERMISSIONS = {
    healthExpert: false,
    healthExpertLeads: false,
    retentionSales: false,
+   inactiveSalesSheet: false,
    retentionOverviewCombined: false,
 
 
@@ -1848,6 +1849,7 @@ const getEffectiveRole = () =>
                  ["healthExpert", "Health Expert"],
                  ["healthExpertLeads", "Health Expert Leads"],
                  ["retentionSales", "Retention: Sales"],
+                 ["inactiveSalesSheet", "Retention: Inactive Sales Sheet"],
                  ["retentionOverviewCombined", "Retention: Overview Combined"],
                ].map(([key, label]) => (
                  <FormControlLabel
