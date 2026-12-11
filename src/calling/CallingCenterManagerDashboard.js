@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import "./CallingCenter.css";
 
@@ -53,8 +53,6 @@ export default function CallingCenterManagerDashboard() {
     byHour: [],
     deviceBreakdown: [],
     siteBreakdown: [],
-    topRepeatDestinations: [],
-    topRepeatSources: [],
     perAgent: [],
   };
   const [data, setData] = useState({
@@ -66,28 +64,43 @@ export default function CallingCenterManagerDashboard() {
   const [preset, setPreset] = useState("today");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
+  const [dataScope, setDataScope] = useState("sales");
+  const [agentId, setAgentId] = useState("");
+  const [teamLeaderId, setTeamLeaderId] = useState("");
+  const [filterOptions, setFilterOptions] = useState({ agents: [], teamLeaders: [] });
+  const requestRef = useRef(null);
+  const latestSnapshotRef = useRef(0);
   const streamRef = useRef(null);
   const reconnectRef = useRef(null);
   const pollRef = useRef(null);
-  const unmountedRef = useRef(false);
   const retryCountRef = useRef(0);
 
-  const getRangeParams = () => {
-    const params = { preset };
+  const getRangeParams = useCallback(() => {
+    const params = { preset, agentId, teamLeaderId, dataScope };
     if (preset === "custom" && startDate && endDate) {
-      params.start = `${startDate}T00:00:00.000`;
-      params.end = `${endDate}T23:59:59.999`;
+      params.start = `${startDate}T00:00:00.000+05:30`;
+      params.end = `${endDate}T23:59:59.999+05:30`;
     }
     return params;
-  };
+  }, [preset, startDate, endDate, agentId, teamLeaderId, dataScope]);
 
-  const load = async ({ silent = false } = {}) => {
+  const load = useCallback(async ({ silent = false } = {}) => {
+    if (silent && requestRef.current) return;
+    requestRef.current?.abort();
+    const controller = new AbortController();
+    requestRef.current = controller;
     try {
       if (!silent) setLoading(true);
       setError("");
-      const { data } = await api.get("/api/zoom/calls/manager/overview", { params: getRangeParams() });
+      const { data } = await api.get("/api/zoom/calls/manager/overview", { params: getRangeParams(), signal: controller.signal });
+      if (controller.signal.aborted) return;
+      const snapshotTime = Date.parse(data?.generatedAt || "") || 0;
+      if (snapshotTime < latestSnapshotRef.current) return;
+      latestSnapshotRef.current = snapshotTime;
       setData(data || {});
+      if (data?.filterOptions) setFilterOptions(data.filterOptions);
     } catch (err) {
+      if (controller.signal.aborted) return;
       const message =
         err?.response?.data?.message ||
         err?.message ||
@@ -96,12 +109,23 @@ export default function CallingCenterManagerDashboard() {
       console.error("Calling center manager dashboard load failed:", message, err);
       throw err;
     } finally {
-      if (!silent) setLoading(false);
+      if (requestRef.current === controller) {
+        requestRef.current = null;
+        setLoading(false);
+      }
     }
-  };
+  }, [getRangeParams]);
 
   useEffect(() => {
-    unmountedRef.current = false;
+    let disposed = false;
+    setLive(false);
+    latestSnapshotRef.current = 0;
+    setData({ ...EMPTY_DATA });
+    if (preset === "custom" && (!startDate || !endDate || startDate > endDate)) {
+      setLoading(false);
+      setError("Select a valid start and end date.");
+      return undefined;
+    }
 
     const stopPolling = () => {
       if (pollRef.current) {
@@ -129,6 +153,7 @@ export default function CallingCenterManagerDashboard() {
     };
 
     const connectStream = () => {
+      if (disposed) return;
       closeStream();
       const header = getSessionUserHeader();
       const sessionUser = header || "";
@@ -144,15 +169,23 @@ export default function CallingCenterManagerDashboard() {
       streamRef.current = es;
 
       es.onopen = () => {
-        setLive(true);
-        retryCountRef.current = 0;
-        stopPolling();
+        if (disposed || streamRef.current !== es) return;
+        // A connection is live only after a valid overview arrives.
       };
 
       es.addEventListener(MANAGER_STREAM_EVENT, (event) => {
+        if (disposed || streamRef.current !== es) return;
         try {
           const payload = JSON.parse(event.data || "{}");
+          const snapshotTime = Date.parse(payload?.generatedAt || "") || 0;
+          if (snapshotTime < latestSnapshotRef.current) return;
+          latestSnapshotRef.current = snapshotTime;
+          setLive(true);
+          retryCountRef.current = 0;
+          stopPolling();
           setData(payload || {});
+          if (payload?.filterOptions) setFilterOptions(payload.filterOptions);
+          setError("");
           setLoading(false);
         } catch (_) {
           // noop
@@ -160,13 +193,14 @@ export default function CallingCenterManagerDashboard() {
       });
 
       es.onerror = () => {
+        if (disposed || streamRef.current !== es) return;
         setLive(false);
         closeStream();
         startPolling();
         const retryMs = Math.min(30000, 1000 * 2 ** retryCountRef.current);
         retryCountRef.current += 1;
         reconnectRef.current = setTimeout(() => {
-          if (!unmountedRef.current) connectStream();
+          if (!disposed) connectStream();
         }, retryMs);
       };
     };
@@ -177,22 +211,41 @@ export default function CallingCenterManagerDashboard() {
       .finally(() => connectStream());
 
     return () => {
-      unmountedRef.current = true;
+      disposed = true;
+      requestRef.current?.abort();
+      requestRef.current = null;
       if (reconnectRef.current) clearTimeout(reconnectRef.current);
       stopPolling();
       closeStream();
     };
-  }, [preset, startDate, endDate]);
+  }, [load, preset, startDate, endDate]);
 
   return (
     <div className="calling-center-page">
       <div className="cc-card">
-        <div className="cc-head"><strong>Calling Center · Manager Dashboard</strong><button className="cc-btn" onClick={() => load()} disabled={loading}>Refresh{live ? " · Live" : ""}</button></div>
+        <div className="cc-head"><strong>Calling Center · Manager Dashboard</strong><button className="cc-btn" onClick={() => load().catch(() => {})} disabled={loading || (preset === "custom" && (!startDate || !endDate || startDate > endDate))}>Refresh{live ? " · Live" : ""}</button></div>
         <div className="cc-body">
           {error ? <div className="cc-empty" style={{ marginBottom: 12 }}>{error}</div> : null}
           <div className="cc-actions" style={{ marginBottom: 12 }}>
             <select className="cc-search" style={{ maxWidth: 190 }} value={preset} onChange={(e) => setPreset(e.target.value)}>
               {PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+            </select>
+            <select aria-label="Data scope" className="cc-search" style={{ maxWidth: 230 }} value={dataScope} onChange={(e) => {
+              setDataScope(e.target.value);
+              setAgentId("");
+              setTeamLeaderId("");
+              setFilterOptions({ agents: [], teamLeaders: [] });
+            }}>
+              <option value="sales">Only sales data</option>
+              <option value="other">See other teams data</option>
+            </select>
+            <select aria-label="Team Leader" className="cc-search" style={{ maxWidth: 230 }} value={teamLeaderId} onChange={(e) => { setTeamLeaderId(e.target.value); setAgentId(""); }}>
+              <option value="">All Team Leaders</option>
+              {filterOptions.teamLeaders.map(leader => <option key={leader.id} value={leader.id}>{leader.name}</option>)}
+            </select>
+            <select aria-label="Agent" className="cc-search" style={{ maxWidth: 230 }} value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+              <option value="">All Agents</option>
+              {filterOptions.agents.filter(agent => !teamLeaderId || agent.teamLeaderIds.includes(teamLeaderId)).map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
             </select>
             {preset === "custom" && (
               <>
@@ -201,6 +254,7 @@ export default function CallingCenterManagerDashboard() {
               </>
             )}
           </div>
+          {!error && <>
           <div className={`cc-kpi ${loading ? "cc-loading-block" : ""}`} style={{ marginBottom: 14 }}>
             <div className="cc-kpi-card"><div>Total Calls</div><strong>{data.total}</strong></div>
             <div className="cc-kpi-card"><div>Answered</div><strong>{data.answered}</strong></div>
@@ -268,25 +322,8 @@ export default function CallingCenterManagerDashboard() {
                 </table>
               </div>
             </div>
-            <div className="cc-card cc-inner-card">
-              <div className="cc-head"><strong>Top Repeat Destinations</strong></div>
-              <div className="cc-body">
-                <table className="cc-table">
-                  <thead><tr><th>Phone</th><th>Calls</th></tr></thead>
-                  <tbody>{(data.topRepeatDestinations || []).map((r) => <tr key={r.phone}><td>{r.phone}</td><td>{r.count}</td></tr>)}</tbody>
-                </table>
-              </div>
-            </div>
-            <div className="cc-card cc-inner-card">
-              <div className="cc-head"><strong>Top Repeat Sources</strong></div>
-              <div className="cc-body">
-                <table className="cc-table">
-                  <thead><tr><th>Phone</th><th>Calls</th></tr></thead>
-                  <tbody>{(data.topRepeatSources || []).map((r) => <tr key={r.phone}><td>{r.phone}</td><td>{r.count}</td></tr>)}</tbody>
-                </table>
-              </div>
-            </div>
           </div>
+          </>}
         </div>
       </div>
     </div>
