@@ -80,9 +80,7 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
   const showScript = brief.decision !== "DO_NOT_CALL" && brief.confidence !== "low";
   const isSafetyCard = brief.fallbackReason === "safety"
     || brief.scenario?.id === "SIDE_EFFECT_SAFETY";
-  const showAgentGuidance = brief.decision !== "DO_NOT_CALL"
-    && Boolean(brief.scenario)
-    && brief.agentActions?.length > 0;
+  const showAgentGuidance = brief.agentActions?.length > 0;
   const showOnCall = showScript || showAgentGuidance;
   const callFacts = briefHighlights(brief);
   const key = `${brief.patientId || brief.patient?.name}:${brief.version}`;
@@ -92,6 +90,16 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
   const saved = recordedIndex >= 0 ? recordedIndex : localSaved?.key === key ? localSaved.index : null;
   const warning = String(brief.scenarioDont || brief.dont || '').replace(/^(?:\s*don['’]?t\s*:\s*)+/i, '').trim();
   const patientAge = getPatientAge(brief.patient);
+
+  const actions = brief.agentActions?.length > 0 && (
+    <ol className="cb-agent-actions" aria-label="Actions for this call">
+      {brief.agentActions.slice(0, 3).map((item, index) => {
+        const text = typeof item.action === 'string' ? item.action.trim() : '';
+        const split = text.indexOf(' ');
+        return <li key={item.id || index}><span className="cb-action-number" aria-hidden="true">{index + 1}</span><p>{split > 0 ? <><strong>{text.slice(0, split)}</strong>{text.slice(split)}</> : text}</p></li>;
+      })}
+    </ol>
+  );
 
   const copyOpener = async () => {
     try {
@@ -180,7 +188,7 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
 
       {showOnCall && (
         <section className="cb-zone">
-          <div className="cb-zone-label">On the call</div>
+          <div className="cb-zone-label">{brief.decision === "DO_NOT_CALL" ? "What to do" : "On the call"}</div>
           {showScript && brief.opener && (
             <div className="cb-say">
               <span className="cb-say-label">{meta.sayLabel}</span>
@@ -188,15 +196,7 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
               <button type="button" className="cb-btn" onClick={copyOpener}>{copied ? "Copied" : "Copy"}</button>
             </div>
           )}
-          {brief.scenario && brief.agentActions?.length > 0 && (
-            <ol className="cb-agent-actions" aria-label="Actions for this call">
-              {brief.agentActions.slice(0, 3).map((item, index) => {
-                const text = typeof item.action === 'string' ? item.action.trim() : '';
-                const split = text.indexOf(' ');
-                return <li key={item.id || index}><span className="cb-action-number" aria-hidden="true">{index + 1}</span><p>{split > 0 ? <><strong>{text.slice(0, split)}</strong>{text.slice(split)}</> : text}</p></li>;
-              })}
-            </ol>
-          )}
+          {actions}
           {brief.scenarioFocus?.text && (!brief.offer || showAgentGuidance) && (
             <div className="cb-offer cb-scenario-focus"><span>{brief.scenarioFocus.label || 'Focus'}</span><b>{brief.scenarioFocus.text}</b></div>
           )}
