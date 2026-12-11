@@ -62,6 +62,7 @@
     "start": "react-scripts start",
     "build": "CI=false react-scripts build",
     "test": "react-scripts test",
+    "test:retention-sales": "react-scripts test --watchAll=false --runInBand --runTestsByPath src/pages/retention/RetentionSales.test.js src/pages/RedcliffeTeamBookingsPage.test.js src/pages/retention/RetentionFollowUp.test.js",
     "test:order-links": "CI=true react-scripts test --watchAll=false --runInBand src/pages/OrderLinkCheckout.test.js",
     "test:repunch-orders": "CI=true react-scripts test --watchAll=false --runInBand src/ShopifyOrders/RepunchOrders.test.js",
     "eject": "react-scripts eject"
