@@ -170,6 +170,16 @@ test("ignores empty, repeated and header facts while retaining useful order hist
   ]);
 });
 
+test("removes navigation filler from saved highlights while keeping useful patient facts", () => {
+  const card = renderCard({ ...brief, glance: [
+    { text: "See source history below", source: "Patient record" },
+    { text: "Check the LMS record", source: "Patient record" },
+    { text: "Refresh for latest details", source: "Patient record" },
+    { text: "Payment pending", source: "Order", date: "2026-11-17" },
+  ] });
+  expect([...card.querySelectorAll(".cb-fact strong")].map(node => node.textContent)).toEqual(["Payment pending"]);
+});
+
 test("keeps a relevant order fact in highlights and detailed shipment history in source history", () => {
   const shipments=[{ orderId: "MA1", status: "RTO Delivered", stale: true,
     sourceUpdatedAt: "2026-11-18T10:00:00Z", fetchedAt: "2026-11-20T10:00:00Z",

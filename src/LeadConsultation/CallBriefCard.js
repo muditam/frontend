@@ -43,7 +43,10 @@ export function briefHighlights(brief) {
     const text = typeof card?.text === "string" ? card.text.trim() : "";
     const key = text.replace(/\s+/g, " ").toLowerCase();
     const semanticKey = eventKey(card, text);
-    if (!text || seen.has(key) || (semanticKey && seenEvents.has(semanticKey)) || cards.length === 3) return;
+    const nonActionable = /^(?:see|check|view|open|review|refer to)\b.*\b(?:source history|patient record|lms record|history|details?|record)\b/i.test(text)
+      || /^refresh\b.*\b(?:details?|history|record|latest)\b/i.test(text)
+      || /^(?:details?|information|data)\s+(?:unavailable|not available|below)$/i.test(text);
+    if (!text || nonActionable || seen.has(key) || (semanticKey && seenEvents.has(semanticKey)) || cards.length === 3) return;
     seen.add(key);
     if (semanticKey) seenEvents.add(semanticKey);
     cards.push({ ...card, text });
