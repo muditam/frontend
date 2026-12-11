@@ -481,15 +481,27 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
     // Clear payment link & transaction
     dispatch(setRazorpayLink(""));
     dispatch(setTransactionId(""));
-    // Reset payment method
-    dispatch(setPaymentMethod("Prepaid"));
+    // Reset a Repunch checkout back to its verified original-order defaults.
+    repunchUserEdits.current = { payment: false, discount: false };
+    dispatch(setPaymentMethod(repunchSource ? repunchDefaults?.paymentMethod || "Prepaid" : "Prepaid"));
     // Clear shipping
     dispatch(setShippingInput(""));
     dispatch(setShippingCost(0));
-    // Clear discount
-    dispatch(setDiscountValue(""));
+    // Clear the calculated discount until products are added back; the Repunch percentage is reapplied to the new cart.
     dispatch(setAppliedDiscount(0));
-    dispatch(setDiscountType("percentage"));
+    const originalDiscountPercent = repunchSource && repunchDefaults?.appliedDiscount > 0
+      ? repunchDefaults.discountPercent
+      : null;
+    if (originalDiscountPercent !== null && originalDiscountPercent !== undefined) {
+      dispatch(setDiscountType("percentage"));
+      dispatch(setDiscountValue(String(Number(originalDiscountPercent.toFixed(4)))));
+    } else if (repunchSource && repunchDefaults?.appliedDiscount > 0) {
+      dispatch(setDiscountType("amount"));
+      dispatch(setDiscountValue(String(repunchDefaults.appliedDiscount)));
+    } else {
+      dispatch(setDiscountValue(""));
+      dispatch(setDiscountType("percentage"));
+    }
 
     // 2. Clear local states
     setNewCustomerFirstName("");
