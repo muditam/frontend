@@ -84,6 +84,16 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
   const warning = String(brief.scenarioDont || brief.dont || '').replace(/^(?:\s*don['’]?t\s*:\s*)+/i, '').trim();
   const patientAge = getPatientAge(brief.patient);
 
+  const actions = brief.agentActions?.length > 0 && (
+    <ol className="cb-agent-actions" aria-label="Actions for this call">
+      {brief.agentActions.slice(0, 3).map((item, index) => {
+        const text = typeof item.action === 'string' ? item.action.trim() : '';
+        const split = text.indexOf(' ');
+        return <li key={item.id || index}><span className="cb-action-number" aria-hidden="true">{index + 1}</span><p>{split > 0 ? <><strong>{text.slice(0, split)}</strong>{text.slice(split)}</> : text}</p></li>;
+      })}
+    </ol>
+  );
+
   const copyOpener = async () => {
     try {
       await navigator.clipboard.writeText(brief.opener);
@@ -177,15 +187,7 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
               <button type="button" className="cb-btn" onClick={copyOpener}>{copied ? "Copied" : "Copy"}</button>
             </div>
           )}
-          {brief.scenario && brief.agentActions?.length > 0 && (
-            <ol className="cb-agent-actions" aria-label="Actions for this call">
-              {brief.agentActions.slice(0, 3).map((item, index) => {
-                const text = typeof item.action === 'string' ? item.action.trim() : '';
-                const split = text.indexOf(' ');
-                return <li key={item.id || index}><span className="cb-action-number" aria-hidden="true">{index + 1}</span><p>{split > 0 ? <><strong>{text.slice(0, split)}</strong>{text.slice(split)}</> : text}</p></li>;
-              })}
-            </ol>
-          )}
+          {actions}
           {brief.scenarioFocus?.text && !brief.offer && (
             <div className="cb-offer cb-scenario-focus"><span>{brief.scenarioFocus.label || 'Focus'}</span><b>{brief.scenarioFocus.text}</b></div>
           )}
@@ -208,6 +210,14 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
             </div>
           )}
           {warning && <div className="cb-dont"><strong>Don't: </strong>{warning}</div>}
+        </section>
+      )}
+
+      {/* The three actions stay on cards that have no call script. */}
+      {!showScript && actions && (
+        <section className="cb-zone">
+          <div className="cb-zone-label">What to do</div>
+          {actions}
         </section>
       )}
 
