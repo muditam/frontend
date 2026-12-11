@@ -93,6 +93,40 @@ test("keeps the goal visible when low confidence hides the script", () => {
   expect(card.querySelector(".cb-warn")).not.toBeNull();
 });
 
+test("shows three relevant safety actions on a low-confidence doctor card without sales scripting", () => {
+  const safetyBrief = {
+    ...brief,
+    decision: "ROUTE_TO_DOCTOR",
+    confidence: "low",
+    fallbackReason: "safety",
+    gaps: ["Possible symptom reported on a call; doctor card shown"],
+    scenario: { id: "SIDE_EFFECT_SAFETY", title: "Possible symptom reported" },
+    agentActions: [
+      { id: "capture", action: "Capture the reported symptoms and timing" },
+      { id: "urgent", action: "Advise urgent care if emergency symptoms are present" },
+      { id: "route", action: "Route to the doctor or health expert" },
+    ],
+    scenarioFocus: { label: "Focus", text: "Protect the patient and route for qualified review" },
+    scenarioDont: "Do not give medical advice or continue the sales flow",
+    opener: "Buy another pack today",
+    offer: { product: "KJF", pack: "30 days", basis: "last_order" },
+    ifTheySay: [{ trigger: "I feel unwell", reply: "Buy now" }],
+  };
+  const card = renderCard(safetyBrief);
+  expect(card.querySelector(".cb-warn").textContent).toContain("Safety alert");
+  expect(card.querySelector(".cb-warn").textContent).not.toContain("Card not reliable");
+  expect(card.querySelectorAll(".cb-agent-actions li")).toHaveLength(3);
+  expect(card.textContent).toContain("Capture the reported symptoms and timing");
+  expect(card.textContent).toContain("Advise urgent care if emergency symptoms are present");
+  expect(card.textContent).toContain("Route to the doctor or health expert");
+  expect(card.textContent).toContain("Protect the patient and route for qualified review");
+  expect(card.textContent).toContain("Do not give medical advice or continue the sales flow");
+  expect(card.querySelector(".cb-say")).toBeNull();
+  expect(card.querySelector(".cb-offer:not(.cb-scenario-focus)")).toBeNull();
+  expect(card.querySelector(".cb-ifsay")).toBeNull();
+  expect(card.textContent).not.toContain("Buy another pack today");
+});
+
 test("does not invent highlight filler for older cards without facts", () => {
   const card = renderCard({ ...brief, goal: undefined, glance: undefined });
   expect(card.querySelector(".cb-goal")).toBeNull();

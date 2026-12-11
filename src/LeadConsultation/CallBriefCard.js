@@ -75,6 +75,12 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
   if (!brief) return null;
   const meta = DECISION_META[brief.decision] || DECISION_META.CALL_NOW;
   const showScript = brief.decision !== "DO_NOT_CALL" && brief.confidence !== "low";
+  const isSafetyCard = brief.fallbackReason === "safety"
+    || brief.scenario?.id === "SIDE_EFFECT_SAFETY";
+  const showSafetyGuidance = isSafetyCard
+    && brief.decision === "ROUTE_TO_DOCTOR"
+    && brief.agentActions?.length > 0;
+  const showOnCall = showScript || showSafetyGuidance;
   const callFacts = briefHighlights(brief);
   const key = `${brief.patientId || brief.patient?.name}:${brief.version}`;
   const recorded = brief.savedOutcome;
@@ -162,15 +168,17 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
             </div>
           ))}
         </dl>}
-        {brief.confidence === "low" && (
+        {isSafetyCard ? (
+          <div className="cb-warn">Safety alert{brief.gaps?.length ? `: ${brief.gaps.join(", ")}` : ""}. Confirm the reported details and follow the doctor-routing steps below.</div>
+        ) : brief.confidence === "low" && (
           <div className="cb-warn">Card not reliable{brief.gaps?.length ? `: ${brief.gaps.join(", ")}` : ""}. Check the lead history before calling.</div>
         )}
       </section>
 
-      {showScript && (
+      {showOnCall && (
         <section className="cb-zone">
           <div className="cb-zone-label">On the call</div>
-          {brief.opener && (
+          {showScript && brief.opener && (
             <div className="cb-say">
               <span className="cb-say-label">{meta.sayLabel}</span>
               <p>{brief.opener}</p>
@@ -186,17 +194,17 @@ export default function CallBriefCard({ brief, onLog, onRefresh, onViewMissingDe
               })}
             </ol>
           )}
-          {brief.scenarioFocus?.text && !brief.offer && (
+          {brief.scenarioFocus?.text && (!brief.offer || showSafetyGuidance) && (
             <div className="cb-offer cb-scenario-focus"><span>{brief.scenarioFocus.label || 'Focus'}</span><b>{brief.scenarioFocus.text}</b></div>
           )}
-          {brief.offer && (
+          {showScript && brief.offer && (
             <div className="cb-offer">
               <span>Offer</span>
               <b>{brief.offer.product} {brief.offer.pack}</b>
               <span>{brief.offer.basis === "last_order" ? "same as last order" : "as advised in consultation"}{!brief.scenario ? ' · no extra discount' : ''}</span>
             </div>
           )}
-          {brief.ifTheySay?.length > 0 && (
+          {showScript && brief.ifTheySay?.length > 0 && (
             <div className="cb-ifsay">
               <span className="cb-mini">If they say</span>
               {brief.ifTheySay.slice(0, 2).map((o, i) => (
