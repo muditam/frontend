@@ -214,18 +214,8 @@ const LeadList = ({
   useEffect(() => {
     async function fetchLocations() {
       try {
-        const citiesRes = await axios.post(
-          "https://countriesnow.space/api/v0.1/countries/cities",
-          { country: "India" }
-        );
-        const statesRes = await axios.post(
-          "https://countriesnow.space/api/v0.1/countries/states",
-          { country: "India" }
-        );
-        const cities = citiesRes.data.data;
-        const states = statesRes.data.data.states.map((s) => s.name);
-        const combined = Array.from(new Set([...cities, ...states]));
-        setLocations(combined);
+        const { data } = await api.get("/api/lead-locations", { timeout: 8000 });
+        setLocations(Array.isArray(data?.locations) ? data.locations : []);
       } catch (e) {
         console.error("Error fetching locations", e);
       }
