@@ -1,7 +1,8 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import axios from "axios";
 import DeliveredHistory from "./DeliveredHistory";
+import { clearCachedData } from "../../utils/apiCache";
 
 jest.mock("axios", () => ({ get: jest.fn(), put: jest.fn() }));
 const month = new Date().toLocaleString("en-US", { month: "short", year: "2-digit" });
@@ -11,9 +12,10 @@ const employee = (index) => ({
 });
 
 beforeEach(() => {
+  clearCachedData("delivered-history:");
   sessionStorage.clear();
   sessionStorage.setItem("user", JSON.stringify({ role: "Manager", fullName: "Manager" }));
-  jest.clearAllMocks();
+  jest.resetAllMocks();
 });
 
 test("large histories paginate employees, show all months, and preserve edits", async () => {
@@ -40,7 +42,11 @@ test("large histories paginate employees, show all months, and preserve edits", 
 
 test("saves only edited employees and retries only the remaining failed save", async () => {
   axios.get.mockResolvedValue({ data: [employee(0), employee(1), employee(2)] });
-  axios.put.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("Temporary failure")).mockResolvedValue({});
+  const savedResponse = async (url, body) => {
+    const id = url.match(/\/([^/]+)\/monthly-sales$/)[1];
+    return { data: { ...employee(Number(id)), monthlyDeliveredSales: { ...employee(Number(id)).monthlyDeliveredSales, ...body.monthlyDeliveredSales } } };
+  };
+  axios.put.mockImplementationOnce(savedResponse).mockRejectedValueOnce(new Error("Temporary failure")).mockImplementation(savedResponse);
   render(<DeliveredHistory />);
   fireEvent.change(await screen.findByLabelText(`Agent 000 ${month} delivered sales`), { target: { value: "9" } });
   fireEvent.change(screen.getByLabelText(`Agent 001 ${month} delivered sales`), { target: { value: "10" } });
@@ -86,4 +92,92 @@ test("search and role filters reset pagination, year totals stay accurate, and h
   expect(screen.getByLabelText(`Agent 000 ${month} delivered sales`).value).toBe("9");
   expect(screen.getByRole("button", { name: "Save Changes" }).disabled).toBe(false);
   expect(axios.get).toHaveBeenCalledTimes(1);
+});
+
+
+test("sends only edited months with their original values and adopts newer untouched totals", async () => {
+  axios.get.mockResolvedValue({ data: [employee(0)] });
+  axios.put.mockResolvedValue({ data: { ...employee(0), monthlyDeliveredSales: { [month]: 9, "Mar 24": 8 } } });
+  render(<DeliveredHistory />);
+  fireEvent.change(await screen.findByLabelText(`Agent 000 ${month} delivered sales`), { target: { value: "9" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  await waitFor(() => expect(axios.put).toHaveBeenCalledTimes(1));
+  expect(axios.put.mock.calls[0][1]).toEqual({ monthlyDeliveredSales: { [month]: 9 }, expectedMonthlyDeliveredSales: { [month]: 5 } });
+  await waitFor(() => expect(screen.getByLabelText("Agent 000 Mar 24 delivered sales").value).toBe("8"));
+});
+
+test("stale save retains edits and offers an explicit reload before saving again", async () => {
+  axios.get.mockResolvedValueOnce({ data: [employee(0)] }).mockResolvedValueOnce({ data: [{ ...employee(0), monthlyDeliveredSales: { [month]: 6 } }] });
+  axios.put.mockRejectedValue({ response: { status: 409 } });
+  render(<DeliveredHistory />);
+  fireEvent.change(await screen.findByLabelText(`Agent 000 ${month} delivered sales`), { target: { value: "9" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  const reload = await screen.findByRole("button", { name: "Reload latest" });
+  expect(screen.getByLabelText(`Agent 000 ${month} delivered sales`).value).toBe("9");
+  expect(screen.getByRole("button", { name: "Save Changes" }).disabled).toBe(true);
+  fireEvent.click(reload);
+  await waitFor(() => expect(screen.getByLabelText(`Agent 000 ${month} delivered sales`).value).toBe("6"));
+});
+
+
+test("a correction to zero stays zero after a fresh load", async () => {
+  const initial = { ...employee(0), autoMonthlyDeliveredSales: { [month]: 5 } };
+  const saved = { ...initial, monthlyDeliveredSales: { ...initial.monthlyDeliveredSales, [month]: 0 } };
+  axios.get.mockResolvedValueOnce({ data: [initial] }).mockResolvedValueOnce({ data: [saved] });
+  axios.put.mockResolvedValue({ data: saved });
+  const view = render(<DeliveredHistory />);
+  fireEvent.change(await screen.findByLabelText(`Agent 000 ${month} delivered sales`), { target: { value: "0" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save Changes" }).disabled).toBe(true));
+  view.unmount();
+  render(<DeliveredHistory />);
+  expect((await screen.findByLabelText(`Agent 000 ${month} delivered sales`)).value).toBe("0");
+});
+
+test("an unconfirmed save keeps edits pending instead of pretending it succeeded", async () => {
+  axios.get.mockResolvedValue({ data: [employee(0)] });
+  axios.put.mockResolvedValue({ data: {} });
+  render(<DeliveredHistory />);
+  fireEvent.change(await screen.findByLabelText(`Agent 000 ${month} delivered sales`), { target: { value: "0" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  await screen.findByText(/Some changes could not be saved/);
+  expect(screen.getByRole("button", { name: "Save Changes" }).disabled).toBe(false);
+  expect(screen.getByLabelText(`Agent 000 ${month} delivered sales`).value).toBe("0");
+});
+
+test('clickable breakdown distinguishes automatic revenue, signed adjustments and unsaved totals without requests', async () => {
+  axios.get.mockResolvedValue({ data: {
+    items: [{ ...employee(0), monthlyDeliveredSales: { [month]: 400 }, manualMonthlyDeliveredSales: { [month]: -100 }, autoMonthlyDeliveredSales: { [month]: 500 } }],
+    sync: { status: 'pending', lastPublishedAt: '2026-12-14T00:00:00Z', coveredThrough: '2026-12-12T21:45:00Z' },
+  } });
+  render(<DeliveredHistory />);
+  fireEvent.change(await screen.findByLabelText(`Agent 000 ${month} delivered sales`), { target: { value: '300' } });
+  expect(screen.getByRole('status').textContent).toContain('Backlog pending');
+  expect(screen.getByRole('status').textContent).toContain('IST');
+  expect(screen.getByRole('status').textContent).toContain('Fully checked through');
+  const button = screen.getByRole('button', { name: 'View Agent 000 sales breakdown' });
+  expect(screen.getAllByRole('button', { name: /sales breakdown$/ })).toHaveLength(1);
+  act(() => button.focus());
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).getByText('Warn: Values through August 2026 were entered manually.')).toBeTruthy();
+  expect(within(dialog).queryByRole('button', { name: 'Aug 26' })).toBeNull();
+  expect(within(dialog).queryByRole('button', { name: 'Mar 24' })).toBeNull();
+  expect(within(dialog).queryByText(/Automatic revenue:/)).toBeNull();
+  fireEvent.click(within(dialog).getByRole('button', { name: month }));
+  expect(within(dialog).getByText('Automatic revenue: ₹500.00')).toBeTruthy();
+  expect(within(dialog).getByText('Manual amount / adjustment: -₹100.00')).toBeTruthy();
+  expect(within(dialog).getByText('Saved total: ₹400.00')).toBeTruthy();
+  expect(within(dialog).getByText('Unsaved total: ₹300.00')).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(axios.get).toHaveBeenCalledTimes(1);
+  expect(axios.put).not.toHaveBeenCalled();
+});
+
+test.each([['complete', 'Complete'], ['not_synced', 'Not synced yet'], ['unavailable', 'Sync status unavailable']])('shows %s sync status even without employee rows', async (status, label) => {
+  axios.get.mockResolvedValue({ data: { items: [], sync: { status } } });
+  render(<DeliveredHistory />);
+  expect((await screen.findByRole('status')).textContent).toBe(label);
 });

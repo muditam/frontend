@@ -36,6 +36,7 @@ import {
   Timeline as TimelineIcon,
   TrendingUp as TrendingUpIcon,
 } from "@mui/icons-material";
+import { normalizeDeliveredSalesMonths } from "../utils/deliveredSalesMonths";
 
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
 
@@ -250,7 +251,7 @@ function formatLakhsOrDash(value) {
 }
 
 function getMonthKeyFromDate(date = new Date()) {
-  return date.toLocaleString("default", { month: "short", year: "2-digit" });
+  return date.toLocaleString("en-US", { month: "short", year: "2-digit" });
 }
 
 function sumHikesUntil(steps, index) {
@@ -341,7 +342,7 @@ function parseMonthKey(monthKey = "") {
 }
 
 function sumMonthlySalesFrom(monthlyDeliveredSales = {}, resetConfig) {
-  return Object.entries(monthlyDeliveredSales || {}).reduce((sum, [monthKey, value]) => {
+  return Object.entries(normalizeDeliveredSalesMonths(monthlyDeliveredSales)).reduce((sum, [monthKey, value]) => {
     const parsed = parseMonthKey(monthKey);
     if (!parsed) return sum;
 
@@ -532,9 +533,9 @@ function formatMonthsEstimate(value) {
   return `${value.toFixed(value < 10 ? 1 : 0)} mo`;
 }
 
-function getCurrentMonthRevenue(employee) {
+export function getCurrentMonthRevenue(employee) {
   const monthKey = getMonthKeyFromDate();
-  const monthlyDeliveredSales = employee?.monthlyDeliveredSales || {};
+  const monthlyDeliveredSales = normalizeDeliveredSalesMonths(employee?.monthlyDeliveredSales);
   if (!Object.prototype.hasOwnProperty.call(monthlyDeliveredSales, monthKey)) {
     return {
       monthKey,
