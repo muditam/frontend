@@ -239,11 +239,11 @@ export default function CallingCenterManagerDashboard() {
               <option value="sales">Only sales data</option>
               <option value="other">See other teams data</option>
             </select>
-            <select aria-label="Team Leader" className="cc-search" style={{ maxWidth: 230 }} value={teamLeaderId} onChange={(e) => { setTeamLeaderId(e.target.value); setAgentId(""); }}>
+            <select aria-label="Team Leader" className="cc-search" style={{ maxWidth: 230 }} value={teamLeaderId} disabled={dataScope === "other"} onChange={(e) => { setTeamLeaderId(e.target.value); setAgentId(""); }}>
               <option value="">All Team Leaders</option>
               {filterOptions.teamLeaders.map(leader => <option key={leader.id} value={leader.id}>{leader.name}</option>)}
             </select>
-            <select aria-label="Agent" className="cc-search" style={{ maxWidth: 230 }} value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+            <select aria-label="Agent" className="cc-search" style={{ maxWidth: 230 }} value={agentId} disabled={dataScope === "other"} onChange={(e) => setAgentId(e.target.value)}>
               <option value="">All Agents</option>
               {filterOptions.agents.filter(agent => !teamLeaderId || agent.teamLeaderIds.includes(teamLeaderId)).map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
             </select>
