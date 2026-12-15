@@ -211,6 +211,7 @@ const DEFAULT_PERMISSIONS = {
    redcliffeMenu: false,
    redcliffeBooking: false,
    redcliffeDashboard: false,
+   redcliffeTeamBookings: false,
    redcliffePriceDashboard: false,
    smartDietPlanner: false,
    appDashboard: false,
@@ -1743,12 +1744,10 @@ const getEffectiveRole = () =>
                  ["acquisitionLeads", "Acquisition Leads"],
                  ["myRTOs", "MY RTOs"],
                  ["myAssets", "My Assets"],
-                 ["myGrowthPlan", "Growth At Muditam"],
                  ["allAnalyticsMenu", "Analytics Menu"],
                  ["superAdminAnalytics", "Super Admin Analytics"],
                  ["abandonedAnalytics", "Abandoned Analytics"],
                  ["whatsaapChats", "WhatsApp Chats"],
-                 ["deliveredSalesRecord", "Delivered Sales Record"],
                  ["incentivesWallet", "Incentives Wallet"],
                  ["sops", "SOPs"],
                  ["RewardsAdminPage", "Rewards Admin"],
@@ -1766,6 +1765,30 @@ const getEffectiveRole = () =>
                ))}
              </Box>
 
+
+             <Typography
+               variant="caption"
+               sx={{ fontWeight: 600, mt: 1 }}
+             >
+               Growth
+             </Typography>
+             <Box sx={{ display: "flex", flexDirection: "column" }}>
+               {[
+                 ["myGrowthPlan", "Growth at Muditam"],
+                 ["deliveredSalesRecord", "Delivered Sales Record"],
+               ].map(([key, label]) => (
+                 <FormControlLabel
+                   key={key}
+                   control={
+                     <Checkbox
+                       checked={!!permissionValues.menubar[key]}
+                       onChange={() => handlePermissionToggle("menubar", key)}
+                     />
+                   }
+                   label={label}
+                 />
+               ))}
+             </Box>
 
              <Typography
                variant="caption"
@@ -1880,6 +1903,7 @@ const getEffectiveRole = () =>
                  ["redcliffeMenu", "Redcliffe Menu"],
                  ["redcliffeBooking", "Redcliffe: Booking"],
                  ["redcliffeDashboard", "Redcliffe: Dashboard"],
+                 ["redcliffeTeamBookings", "Redcliffe: Team Bookings"],
                  ["redcliffePriceDashboard", "Redcliffe: Price Dashboard"],
                  ["smartDietPlanner", "Smart Diet Planner"],
                  ["appDashboard", "App Dashboard"],
