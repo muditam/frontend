@@ -13,12 +13,29 @@ const fields = [
   ['goal', 'Nutrition goal', ['Balanced daily routine', 'Meal consistency', 'Weight management support', 'Improve food quality']],
   ['notes', 'Other preferences / notes', 'textarea', 'Taste, budget, kitchen access, barriers'],
 ];
-export default function DietAssessment({ lead, onSaved }) {
-  const [values, setValues] = useState(() => Object.fromEntries(fields.map(([key]) => [key, lead.healthExpertDietAssessment?.[key] || ''])));
+export default function DietAssessment({ lead, onSaved, onCreateDietPlan }) {
+  const [values, setValues] = useState(() => ({
+    ...Object.fromEntries(fields.map(([key]) => [key, lead.healthExpertDietAssessment?.[key] || ''])),
+    nextFollowUpDate: lead.healthExpertDietAssessment?.nextFollowUpDate || '',
+  }));
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const busy = useRef(false);
+  const [followUpSaving, setFollowUpSaving] = useState(false);
+  const [followUpError, setFollowUpError] = useState('');
+  const followUpBusy = useRef(false);
+  async function saveFollowUpDate(date) {
+    if (followUpBusy.current || !lead.workspaceAccess?.canViewDiet) return;
+    followUpBusy.current = true; setFollowUpSaving(true); setFollowUpError('');
+    try {
+      const { data } = await axios.put(`${(process.env.REACT_APP_API_BASE_URL || '').replace(/\/+$/, '')}/api/health-expert/leads/${lead._id}/diet-assessment/next-follow-up-date`, { date }, { withCredentials: true });
+      onSaved(data.item);
+    } catch (err) {
+      setFollowUpError(err.response?.data?.message || 'Could not save the date. Please retry.');
+      setValues((current) => ({ ...current, nextFollowUpDate: lead.healthExpertDietAssessment?.nextFollowUpDate || '' }));
+    } finally { followUpBusy.current = false; setFollowUpSaving(false); }
+  }
   async function save(event) {
     event.preventDefault();
     if (busy.current || !lead.workspaceAccess?.canViewDiet) return;
@@ -30,9 +47,28 @@ export default function DietAssessment({ lead, onSaved }) {
     finally { busy.current = false; setSaving(false); }
   }
   return <form className="he-subpanel he-block" onSubmit={save}>
-    <div className="he-between"><div><h3>1. Diet assessment questionnaire</h3><p className="he-help">Food preferences and routines are stored here so the dietitian does not need to ask twice.</p></div><span className="he-pill">Structured inputs</span></div>
+    <div className="he-between">
+      <div><h3>1. Diet assessment questionnaire</h3><p className="he-help">Food preferences and routines are stored here so the dietitian does not need to ask twice.</p></div>
+      <div className="he-followup">
+        <label className="he-followup-field">
+          <span>Next follow-up date</span>
+          <input type="date" value={values.nextFollowUpDate} onChange={(event) => { const date = event.target.value; setValues((current) => ({ ...current, nextFollowUpDate: date })); saveFollowUpDate(date); }} disabled={followUpSaving || !lead.workspaceAccess?.canViewDiet} />
+        </label>
+        {followUpSaving && <small className="he-followup-status">Saving…</small>}
+        {followUpError && <small className="he-followup-status he-followup-error" role="alert">{followUpError}</small>}
+      </div>
+    </div>
     <fieldset className="he-outreach-fields" disabled={saving || !lead.workspaceAccess?.canViewDiet}><div className="he-fields">{fields.map(([key, label, type, placeholder]) => {
       const props = { value: values[key], onChange: (event) => { setValues({ ...values, [key]: event.target.value }); setMessage(''); }, placeholder };
+      if (key === 'notes') {
+        return <div key={key} className="he-diet-notes-field">
+          <label htmlFor="he-diet-assessment-notes">{label}</label>
+          <div className="he-diet-notes-row">
+            <textarea id="he-diet-assessment-notes" {...props} rows={3} maxLength={4000} />
+            {onCreateDietPlan && <button type="button" className="he-button he-outline" onClick={() => onCreateDietPlan(lead)}>Create diet plan</button>}
+          </div>
+        </div>;
+      }
       return <label key={key}>{label}{Array.isArray(type) ? <select {...props}><option value="">Select…</option>{type.map((option) => <option key={option}>{option}</option>)}</select> : type === 'textarea' ? <textarea {...props} rows={3} maxLength={4000} /> : <input {...props} type={type} maxLength={500} />}</label>;
     })}</div><div className="he-actionstrip"><button className="he-button" type="submit">{saving ? 'Saving…' : 'Save assessment'}</button></div></fieldset>
     {error && <div className="he-error" role="alert">{error}</div>}{message && <p className="he-save-success" role="status">{message}</p>}

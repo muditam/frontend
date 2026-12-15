@@ -15,6 +15,7 @@ import { CallHistory } from './HealthExpertOutreach';
 const api = axios.create({ baseURL: (process.env.REACT_APP_API_BASE_URL || '').replace(/\/+$/, ''), withCredentials: true });
 const OrderHistory = lazy(() => import('./HealthExpertOrderHistory'));
 const WhatsAppChatDrawer = lazy(() => import('./WhatsAppChatDialog'));
+const CreateDietPlanPopup = lazy(() => import('./CreateDietPlanPopup'));
 const tabs = workspaceTabs;
 const display = (value) => Array.isArray(value) ? value.join(', ') || 'Not recorded' : value === undefined || value === null || value === '' ? 'Not recorded' : String(value);
 const initials = (name = '') => name.split(' ').filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
@@ -23,6 +24,13 @@ const customerStatus = (lead = {}) => {
   if (value === 'lost') return 'Lost';
   if (value === 'no call' || value === 'nocall') return 'No Call';
   return 'Active';
+};
+const coachPurchaseLabel = (purchase) => {
+  if (!purchase?.confirmedAt) return '';
+  const amount = Number(purchase.amount);
+  if (amount === 500) return 'Coach: DMP';
+  if (amount === 1500) return 'Coach: DMP + Blood Test';
+  return `Coach: ₹${Number.isFinite(amount) ? amount.toLocaleString('en-IN') : 'Not recorded'}`;
 };
 export const customerListTone = (lead = {}) => {
   if (lead.healthExpertCoachPurchase?.confirmedAt) return 'coach-purchased';
@@ -67,6 +75,7 @@ export default function HealthExpert() {
   const [selectedId, setSelectedId] = useState('');
   const [historyCustomer, setHistoryCustomer] = useState(null);
   const [chatCustomer, setChatCustomer] = useState(null);
+  const [dietPlanCustomer, setDietPlanCustomer] = useState(null);
   const [currentUserName] = useState(() => {
     try { const user = JSON.parse(sessionStorage.getItem('user')); return user?.fullName || user?.name || ''; }
     catch { return ''; }
@@ -182,6 +191,17 @@ export default function HealthExpert() {
 
   return <div className="he-workspace">
     {historyCustomer && <Suspense fallback={<div role="status">Opening order history…</div>}><OrderHistory customer={historyCustomer} onClose={() => setHistoryCustomer(null)} /></Suspense>}
+    {dietPlanCustomer && <Suspense fallback={<div role="status">Opening diet plan…</div>}><CreateDietPlanPopup
+      key={dietPlanCustomer._id}
+      open
+      onClose={() => setDietPlanCustomer(null)}
+      prefillCustomer={{
+        name: dietPlanCustomer.name || '',
+        phone: dietPlanCustomer.contactNumber || '',
+        leadId: dietPlanCustomer._id || '',
+      }}
+      healthExpertWorkspace
+    /></Suspense>}
     {chatCustomer && <Suspense fallback={<div role="status">Opening WhatsApp…</div>}><WhatsAppChatDrawer
       key={chatCustomer._id} open healthExpertWorkspace onClose={() => setChatCustomer(null)}
       phone={chatCustomer.contactNumber} leadId={chatCustomer._id} leadName={chatCustomer.name || ''} currentUserName={currentUserName}
@@ -228,7 +248,7 @@ export default function HealthExpert() {
         {lead ? <>
           <section className="he-panel">
             <div className="he-profile"><div><span className="he-eyebrow">CUSTOMER JOURNEY / {lead.orderId || 'ORDER NOT RECORDED'}</span><div className="he-profile-name"><span className="he-big-avatar">{initials(lead.name)}</span><div><div className="he-name-row"><h2>{lead.name || 'Unnamed customer'}</h2><button type="button" className="he-call-button" onClick={callCustomer} disabled={calling || !lead.contactNumber} aria-label={`Call ${lead.name || 'customer'} using Zoom Phone`} title={calling ? 'Opening Zoom Phone…' : 'Call with Zoom Phone'}><PhoneIcon fontSize="small" /></button><button type="button" className="he-call-button he-history-button" onClick={() => setHistoryCustomer(lead)} disabled={!lead.contactNumber} aria-label={`View Shopify order history for ${lead.name || 'customer'}`} title="Shopify order history"><HistoryIcon fontSize="small" /></button><button type="button" className="he-call-button he-whatsapp-button" onClick={() => setChatCustomer(lead)} disabled={!lead.contactNumber} aria-label={`Open WhatsApp for ${lead.name || 'customer'}`} title="WhatsApp"><WhatsAppIcon fontSize="small" /></button></div>{callTrackingMessage && <small className="he-call-tracking-message" role="status">{callTrackingMessage}</small>}<div className="he-badges"><span className="he-pill">{lead.contactNumber || 'No phone recorded'}</span><span className="he-pill">{lead.leadSource || 'Source not recorded'}</span><span className="he-pill">Expert: {display(lead.healthExpertAssigned)}</span></div></div></div></div>
-              <div className="he-actions"><span className="he-pill he-blue">{lead.retentionStatus || 'Active'}</span><button className="he-button he-outline" onClick={() => setTab(tabs[3])}>Activity history</button></div>
+              <div className="he-actions">{lead.healthExpertCoachPurchase?.confirmedAt && <span className="he-pill he-green">{coachPurchaseLabel(lead.healthExpertCoachPurchase)}</span>}<span className="he-pill he-blue">{lead.retentionStatus || 'Active'}</span><button className="he-button he-outline" onClick={() => setTab(tabs[3])}>Activity history</button></div>
             </div>
             <Journey lead={lead} /><div className="he-between he-footer"><small>Same customer profile · controlled access</small><span className="he-pill he-green">● Assigned customer records</span></div>
           </section>
@@ -247,7 +267,7 @@ export default function HealthExpert() {
           {tab === tabs[1] && !access.canViewHealth && <ClinicalSummary type="doctor" lead={lead} />}
           {tab === tabs[1] && access.canViewHealth && <DoctorWorkspace key={lead._id} lead={lead} onSaved={(item) => setResult((current) => ({ ...current, items: current.items.map((row) => row._id === item._id ? { ...row, ...item } : row) }))} />}
           {tab === tabs[2] && !access.canViewDiet && <ClinicalSummary type="diet" lead={lead} />}
-          {tab === tabs[2] && access.canViewDiet && <section className="he-inner"><div className="he-section-title"><h2>Dietitian workspace</h2><p>Diet pitch · assessment · personalized plan · sharing</p></div><Pitch type="diet" /><DietAssessment key={lead._id} lead={lead} onSaved={(item) => setResult((current) => ({ ...current, items: current.items.map((row) => row._id === item._id ? { ...row, ...item } : row) }))} /></section>}
+          {tab === tabs[2] && access.canViewDiet && <section className="he-inner"><div className="he-section-title"><h2>Dietitian workspace</h2><p>Diet pitch · assessment · personalized plan · sharing</p></div><Pitch type="diet" /><DietAssessment key={lead._id} lead={lead} onCreateDietPlan={(customer) => setDietPlanCustomer(customer)} onSaved={(item) => setResult((current) => ({ ...current, items: current.items.map((row) => row._id === item._id ? { ...row, ...item } : row) }))} /></section>}
           {tab === tabs[3] && <section className="he-panel"><div className="he-section-title"><h2>Activity & expert notes</h2><p>Saved workspace activity, expert notes and follow-up records.</p></div><div className="he-timeline"><CallHistory lead={lead} />{(access.canViewHealth || access.canViewDiet) && <HealthExpertActivity leadId={lead._id} />}{notes.map((note, index) => <article key={note._id || index}><span className="he-pill">{date(note.date)}</span><h3>{note.by || 'Expert note'}</h3><p>{display(note.value)}</p></article>)}{(lead.followUps || []).map((followup, index) => <article key={followup._id || `follow-${index}`}><span className="he-pill">{date(followup.date)}</span><h3>Follow-up</h3><p>{display(followup.note)}</p><small>Fasting: {display(followup.currentSugar?.fasting)} · PP: {display(followup.currentSugar?.pp)}</small></article>)}</div></section>}
           </section>
         </> : <section className="he-panel he-empty">{loading ? 'Loading customer workspace…' : 'Select a customer to view their details.'}</section>}
