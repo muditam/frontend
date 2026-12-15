@@ -5,6 +5,8 @@ import "./CallingCenter.css";
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
 const api = axios.create({ baseURL: API_BASE, withCredentials: true });
 const MANAGER_STREAM_EVENT = "manager_overview_update";
+const MAX_CUSTOM_RANGE_DAYS = 90;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const PRESETS = [
   { value: "today", label: "Today" },
   { value: "yesterday", label: "Yesterday" },
@@ -15,13 +17,29 @@ const PRESETS = [
   { value: "custom", label: "Custom" },
 ];
 
-function getSessionUserHeader() {
-  try {
-    const raw = sessionStorage.getItem("user");
-    return raw || "";
-  } catch (_) {
-    return "";
+function getCustomRangeError(startDate, endDate) {
+  if (!startDate || !endDate) return "Select a valid start and end date.";
+  const isRealDate = (value) => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!match) return false;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+    return Boolean(daysInMonth && day >= 1 && day <= daysInMonth);
+  };
+  if (!isRealDate(startDate) || !isRealDate(endDate)) return "Enter real calendar dates.";
+  const start = Date.parse(`${startDate}T00:00:00Z`);
+  const end = Date.parse(`${endDate}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) {
+    return "Select a valid start and end date.";
   }
+  const inclusiveDays = Math.floor((end - start) / DAY_MS) + 1;
+  if (inclusiveDays > MAX_CUSTOM_RANGE_DAYS) {
+    return `Custom date range cannot exceed ${MAX_CUSTOM_RANGE_DAYS} days.`;
+  }
+  return "";
 }
 
 function joinApiBase(path) {
@@ -53,6 +71,8 @@ export default function CallingCenterManagerDashboard() {
     byHour: [],
     deviceBreakdown: [],
     siteBreakdown: [],
+    topRepeatDestinations: [],
+    topRepeatSources: [],
     perAgent: [],
   };
   const [data, setData] = useState({
@@ -69,6 +89,7 @@ export default function CallingCenterManagerDashboard() {
   const [teamLeaderId, setTeamLeaderId] = useState("");
   const [filterOptions, setFilterOptions] = useState({ agents: [], teamLeaders: [] });
   const hasSuccessfulSnapshot = Boolean(data?.generatedAt);
+  const customRangeError = preset === "custom" ? getCustomRangeError(startDate, endDate) : "";
   const requestRef = useRef(null);
   const latestSnapshotRef = useRef(0);
   const streamRef = useRef(null);
@@ -85,7 +106,7 @@ export default function CallingCenterManagerDashboard() {
     return params;
   }, [preset, startDate, endDate, agentId, teamLeaderId, dataScope]);
 
-  const load = useCallback(async ({ silent = false } = {}) => {
+  const load = useCallback(async ({ silent = false, forceRefresh = false } = {}) => {
     if (silent && requestRef.current) return;
     requestRef.current?.abort();
     const controller = new AbortController();
@@ -93,7 +114,9 @@ export default function CallingCenterManagerDashboard() {
     try {
       if (!silent) setLoading(true);
       setError("");
-      const { data } = await api.get("/api/zoom/calls/manager/overview", { params: getRangeParams(), signal: controller.signal });
+      const params = getRangeParams();
+      if (forceRefresh) params.refresh = "1";
+      const { data } = await api.get("/api/zoom/calls/manager/overview", { params, signal: controller.signal });
       if (controller.signal.aborted) return;
       const snapshotTime = Date.parse(data?.generatedAt || "") || 0;
       if (snapshotTime < latestSnapshotRef.current) return;
@@ -122,9 +145,9 @@ export default function CallingCenterManagerDashboard() {
     setLive(false);
     latestSnapshotRef.current = 0;
     setData({ ...EMPTY_DATA });
-    if (preset === "custom" && (!startDate || !endDate || startDate > endDate)) {
+    if (preset === "custom" && customRangeError) {
       setLoading(false);
-      setError("Select a valid start and end date.");
+      setError(customRangeError);
       return undefined;
     }
 
@@ -156,10 +179,7 @@ export default function CallingCenterManagerDashboard() {
     const connectStream = () => {
       if (disposed) return;
       closeStream();
-      const header = getSessionUserHeader();
-      const sessionUser = header || "";
       const qp = new URLSearchParams();
-      if (sessionUser) qp.set("sessionUser", sessionUser);
       const p = getRangeParams();
       Object.entries(p).forEach(([k, v]) => {
         if (v) qp.set(k, String(v));
@@ -219,18 +239,19 @@ export default function CallingCenterManagerDashboard() {
       stopPolling();
       closeStream();
     };
-  }, [load, preset, startDate, endDate]);
+  }, [load, preset, startDate, endDate, customRangeError]);
 
   return (
     <div className="calling-center-page">
       <div className="cc-card">
-        <div className="cc-head"><strong>Calling Center · Manager Dashboard</strong><button className="cc-btn" onClick={() => load().catch(() => {})} disabled={loading || (preset === "custom" && (!startDate || !endDate || startDate > endDate))}>Refresh{live ? " · Live" : ""}</button></div>
+        <div className="cc-head"><strong>Calling Center · Manager Dashboard</strong><button className="cc-btn" onClick={() => load({ forceRefresh: true }).catch(() => {})} disabled={loading || Boolean(customRangeError)}>Refresh{live ? " · Live" : ""}</button></div>
         <div className="cc-body">
           {error ? <div className="cc-empty" role="status" style={{ marginBottom: 12 }}>
             {error}{hasSuccessfulSnapshot ? " Showing the last successfully loaded metrics." : ""}
           </div> : null}
+          {data?.syncWarning ? <div className="cc-empty" role="status" style={{ marginBottom: 12 }}>{data.syncWarning}</div> : null}
           <div className="cc-actions" style={{ marginBottom: 12 }}>
-            <select className="cc-search" style={{ maxWidth: 190 }} value={preset} onChange={(e) => setPreset(e.target.value)}>
+            <select aria-label="Date range preset" className="cc-search" style={{ maxWidth: 190 }} value={preset} onChange={(e) => setPreset(e.target.value)}>
               {PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
             </select>
             <select aria-label="Data scope" className="cc-search" style={{ maxWidth: 230 }} value={dataScope} onChange={(e) => {
@@ -252,8 +273,8 @@ export default function CallingCenterManagerDashboard() {
             </select>
             {preset === "custom" && (
               <>
-                <input className="cc-search" style={{ maxWidth: 170 }} type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-                <input className="cc-search" style={{ maxWidth: 170 }} type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+                <input aria-label="Start date" className="cc-search" style={{ maxWidth: 170 }} type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+                <input aria-label="End date" className="cc-search" style={{ maxWidth: 170 }} type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
               </>
             )}
           </div>
@@ -278,6 +299,7 @@ export default function CallingCenterManagerDashboard() {
               {(data.perAgent || []).map((a) => (
                 <tr key={a.agentId}><td>{a.agentName || a.agentId}</td><td>{a.calls}</td><td>{a.answered}</td><td>{a.missed}</td><td>{a.incoming || 0}</td><td>{a.outgoing || 0}</td><td>{a.avgDuration || 0}s</td><td>{Number(a.answerRate || 0).toFixed(2)}%</td><td>{formatMinutesFromSeconds(a.duration)}</td></tr>
               ))}
+              {!loading && !(data.perAgent || []).length && <tr><td colSpan={9}>No calls found for the selected filters.</td></tr>}
             </tbody>
           </table>
           </div>
@@ -288,7 +310,7 @@ export default function CallingCenterManagerDashboard() {
               <div className="cc-body">
                 <table className="cc-table">
                   <thead><tr><th>Result</th><th>Count</th></tr></thead>
-                  <tbody>{(data.topResults || []).map((r) => <tr key={r.name}><td>{r.name}</td><td>{r.count}</td></tr>)}</tbody>
+                  <tbody>{(data.topResults || []).map((r) => <tr key={r.name}><td>{r.name}</td><td>{r.count}</td></tr>)}{!loading && !(data.topResults || []).length && <tr><td colSpan={2}>No calls found.</td></tr>}</tbody>
                 </table>
               </div>
             </div>
@@ -297,7 +319,7 @@ export default function CallingCenterManagerDashboard() {
               <div className="cc-body">
                 <table className="cc-table">
                   <thead><tr><th>Status</th><th>Count</th></tr></thead>
-                  <tbody>{(data.statusBreakdown || []).map((r) => <tr key={r.name}><td>{r.name}</td><td>{r.count}</td></tr>)}</tbody>
+                  <tbody>{(data.statusBreakdown || []).map((r) => <tr key={r.name}><td>{r.name}</td><td>{r.count}</td></tr>)}{!loading && !(data.statusBreakdown || []).length && <tr><td colSpan={2}>No calls found.</td></tr>}</tbody>
                 </table>
               </div>
             </div>
@@ -306,7 +328,7 @@ export default function CallingCenterManagerDashboard() {
               <div className="cc-body">
                 <table className="cc-table">
                   <thead><tr><th>Hour</th><th>Calls</th><th>Answered</th><th>Missed</th></tr></thead>
-                  <tbody>{(data.byHour || []).filter((x) => x.calls > 0).map((r) => <tr key={r.hour}><td>{String(r.hour).padStart(2, "0")}:00</td><td>{r.calls}</td><td>{r.answered}</td><td>{r.missed}</td></tr>)}</tbody>
+                  <tbody>{(data.byHour || []).filter((x) => x.calls > 0).map((r) => <tr key={r.hour}><td>{String(r.hour).padStart(2, "0")}:00</td><td>{r.calls}</td><td>{r.answered}</td><td>{r.missed}</td></tr>)}{!loading && !(data.byHour || []).some((r) => r.calls > 0) && <tr><td colSpan={4}>No calls found.</td></tr>}</tbody>
                 </table>
               </div>
             </div>
@@ -316,12 +338,30 @@ export default function CallingCenterManagerDashboard() {
                 <div className="cc-mini-title">Devices</div>
                 <table className="cc-table" style={{ marginBottom: 10 }}>
                   <thead><tr><th>Device</th><th>Count</th></tr></thead>
-                  <tbody>{(data.deviceBreakdown || []).map((r) => <tr key={r.name}><td>{r.name}</td><td>{r.count}</td></tr>)}</tbody>
+                  <tbody>{(data.deviceBreakdown || []).map((r) => <tr key={r.name}><td>{r.name}</td><td>{r.count}</td></tr>)}{!loading && !(data.deviceBreakdown || []).length && <tr><td colSpan={2}>No calls found.</td></tr>}</tbody>
                 </table>
                 <div className="cc-mini-title">Sites</div>
                 <table className="cc-table">
                   <thead><tr><th>Site</th><th>Count</th></tr></thead>
-                  <tbody>{(data.siteBreakdown || []).map((r) => <tr key={r.name}><td>{r.name}</td><td>{r.count}</td></tr>)}</tbody>
+                  <tbody>{(data.siteBreakdown || []).map((r) => <tr key={r.name}><td>{r.name}</td><td>{r.count}</td></tr>)}{!loading && !(data.siteBreakdown || []).length && <tr><td colSpan={2}>No calls found.</td></tr>}</tbody>
+                </table>
+              </div>
+            </div>
+            <div className="cc-card cc-inner-card">
+              <div className="cc-head"><strong>Top Repeat Destinations</strong></div>
+              <div className="cc-body">
+                <table className="cc-table">
+                  <thead><tr><th>Phone</th><th>Calls</th></tr></thead>
+                  <tbody>{(data.topRepeatDestinations || []).map((r) => <tr key={r.phone}><td>{r.phone}</td><td>{r.count}</td></tr>)}{!loading && !(data.topRepeatDestinations || []).length && <tr><td colSpan={2}>No calls found.</td></tr>}</tbody>
+                </table>
+              </div>
+            </div>
+            <div className="cc-card cc-inner-card">
+              <div className="cc-head"><strong>Top Repeat Sources</strong></div>
+              <div className="cc-body">
+                <table className="cc-table">
+                  <thead><tr><th>Phone</th><th>Calls</th></tr></thead>
+                  <tbody>{(data.topRepeatSources || []).map((r) => <tr key={r.phone}><td>{r.phone}</td><td>{r.count}</td></tr>)}{!loading && !(data.topRepeatSources || []).length && <tr><td colSpan={2}>No calls found.</td></tr>}</tbody>
                 </table>
               </div>
             </div>
