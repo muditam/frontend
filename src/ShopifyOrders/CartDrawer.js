@@ -47,6 +47,7 @@ import axios from "axios";
 import { withSellableInventory } from "../utils/productInventory";
 import getOrderLinkUtm from "../utils/orderLinkUtm";
 import { roundMoney } from "../utils/money";
+import { checkoutCustomerName } from "../utils/checkoutCustomerName";
 
 import {
   addToCart,
@@ -744,17 +745,11 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
         dispatch(setCustomerId(""));
         dispatch(setCustomerName(""));
         setShowCreateCustomerPopup(true);
-      } else if (
-        customerData &&
-        customerData.id &&
-        String(customerData.first_name || "").trim()
-      ) {
+      } else if (customerData?.id) {
+        const resolvedName = checkoutCustomerName(customerData, fetchedAddresses[0]);
         dispatch(setCustomerId(customerData.id));
-        dispatch(
-          setCustomerName(
-            `${customerData.first_name} ${customerData.last_name || ""}`.trim()
-          )
-        );
+        dispatch(setCustomerName(resolvedName));
+        setShowCreateCustomerPopup(!resolvedName);
       } else {
         dispatch(setCustomerId(""));
         dispatch(setCustomerName(""));
@@ -833,6 +828,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
         `${checkoutApiOrigin}/api/shopify/create-customer`,
         {
           phone: phoneNumber,
+          ...(customerId ? { customerId } : {}),
           first_name: newCustomerFirstName,
           last_name: newCustomerLastName,
         }
@@ -843,7 +839,7 @@ const CartDrawer = ({ closeDrawer, repunchSource, onOrderCreated, onBusyChange, 
         setShowCreateCustomerPopup(false);
         setNewCustomerFirstName("");
         setNewCustomerLastName("");
-        setCustomerPromptMessage("Customer added on Shopify. Click Check again.");
+        setCustomerPromptMessage("Customer saved on Shopify. Click Check again.");
       }
     } catch (error) {
       console.error("Error creating customer:", error);
