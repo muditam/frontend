@@ -2,13 +2,14 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import axios from 'axios';
 import Dashboard from './CallingCenterManagerDashboard';
-jest.mock('axios', () => ({ create: jest.fn(() => ({ get: jest.fn() })) }));
+jest.mock('axios', () => ({ create: jest.fn(() => ({ get: jest.fn(), post: jest.fn() })) }));
 const api = axios.create.mock.results[0].value;
 const payload = (total = 3) => ({ total, perAgent: [], filterOptions: { agents: [
   { id: 'a', name: 'Agent A', teamLeaderIds: ['tl'] }, { id: 'b', name: 'Agent B', teamLeaderIds: [] },
 ], teamLeaders: [{ id: 'tl', name: 'Leader One' }] } });
 beforeEach(() => {
   api.get.mockReset().mockResolvedValue({ data: payload() });
+  api.post.mockReset().mockResolvedValue({ data: { sync: { status: 'idle' } } });
   global.EventSource = jest.fn(function(url) { this.url = url; this.close = jest.fn(); this.addEventListener = jest.fn(); });
 });
 test('team and agent filters scope both HTTP and live requests and limit agent options', async () => {
@@ -59,4 +60,53 @@ test('older live snapshot cannot overwrite the current overview', async () => {
   act(() => listener({ data: JSON.stringify({ ...payload(999), generatedAt: '2026-12-10T09:59:00.000Z' }) }));
   expect(screen.queryByText('999')).toBeNull();
   expect(screen.getByText('17')).toBeTruthy();
+});
+
+
+test('Refresh queues Zoom sync and bypasses the stored overview cache', async () => {
+  render(<Dashboard />);
+  await screen.findByRole('option', { name: 'Leader One' });
+  const before = api.post.mock.calls.length;
+  api.post.mockResolvedValue({ data: { sync: { status: 'complete', lastSuccessAt: '2026-12-15T12:00:00Z' } } });
+  fireEvent.click(screen.getByRole('button', { name: /^Refresh/ }));
+  await waitFor(() => expect(api.post.mock.calls.length).toBe(before + 1));
+  expect(api.post.mock.calls.at(-1)[0]).toBe('/api/zoom/calls/manager/sync-now');
+  expect(api.get.mock.calls.at(-1)[1].params.refresh).toBe('1');
+});
+
+test('failed refresh keeps the last valid metrics visible', async () => {
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  api.get.mockResolvedValue({ data: payload(77) });
+  render(<Dashboard />);
+  await screen.findByText('77');
+  api.get.mockRejectedValueOnce(new Error('Temporary failure'));
+  api.post.mockResolvedValue({ data: { sync: { status: 'complete', lastSuccessAt: '2026-12-15T12:00:00Z' } } });
+  fireEvent.click(screen.getByRole('button', { name: /^Refresh/ }));
+  await screen.findByText(/Temporary failure/);
+  expect(screen.getByText('77')).toBeTruthy();
+  log.mockRestore();
+});
+
+
+test('opening does not display placeholder zeros as real metrics', async () => {
+  let resolveOverview;
+  api.get.mockImplementationOnce(() => new Promise(resolve => { resolveOverview = resolve; }));
+  api.post.mockResolvedValue({ data: { sync: { status: 'queued' } } });
+  render(<Dashboard />);
+  expect(screen.queryByText('Total Calls')).toBeNull();
+  expect(screen.getByText('Loading saved call data…')).toBeTruthy();
+  await act(async () => resolveOverview({ data: payload(32) }));
+  expect(screen.getByText('32')).toBeTruthy();
+  expect(screen.getByText(/Any displayed figures are previously saved data/)).toBeTruthy();
+  expect(screen.queryByText('Dashboard updated from Zoom.')).toBeNull();
+});
+
+
+test('keeps simplified cards and derives minutes and hours from talk duration', async () => {
+  api.get.mockResolvedValue({ data: { ...payload(), totalDuration: 372 * 60 } });
+  render(<Dashboard />);
+  await screen.findByText('372m / 6h12m');
+  for (const label of ['Avg Wait Time', 'Voicemail Y/N', 'Recorded Y/N']) {
+    expect(screen.queryByText(label)).toBeNull();
+  }
 });
