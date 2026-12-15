@@ -110,3 +110,15 @@ test('sales drill-down still uses its array response without fetching retention 
   await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
   expect(axios.get.mock.calls[0][0]).toContain('/api/retention-sales');
 });
+
+test('sales drill-down displays voided and refunded tags beside the matching order IDs', async () => {
+  mockFilterType = 'Sales Done';
+  axios.get.mockResolvedValue({ data: [
+    { ...lead('Voided sale'), orderCreatedBy: 'Expert', orderId: 'MA900001', orderStatusTags: ['Voided'] },
+    { ...lead('Refunded sale'), orderCreatedBy: 'Expert', orderId: 'MA900002', orderStatusTags: ['Refunded'] },
+  ] });
+  render(<RetentionData />);
+  expect(await screen.findByText('MA900001')).toBeTruthy();
+  expect(screen.getByText('Voided').closest('td').textContent).toContain('MA900001');
+  expect(screen.getByText('Refunded').closest('td').textContent).toContain('MA900002');
+});

@@ -46,6 +46,12 @@ function joinApiBase(path) {
   return API_BASE ? `${API_BASE}${path}` : path;
 }
 
+function formatTalkTime(value) {
+  const seconds = Number(value || 0);
+  const minutes = Number.isFinite(seconds) ? Math.max(0, Math.round(seconds / 60)) : 0;
+  return `${minutes}m / ${Math.floor(minutes / 60)}h${minutes % 60}m`;
+}
+
 function formatMinutesFromSeconds(value) {
   const minutes = Number(value || 0) / 60;
   if (!Number.isFinite(minutes)) return "0 min";
@@ -287,10 +293,7 @@ export default function CallingCenterManagerDashboard() {
             <div className="cc-kpi-card"><div>Incoming</div><strong>{data.incoming || 0}</strong></div>
             <div className="cc-kpi-card"><div>Outgoing</div><strong>{data.outgoing || 0}</strong></div>
             <div className="cc-kpi-card"><div>Answer Rate</div><strong>{Number(data.answeredRate || 0).toFixed(2)}%</strong></div>
-            <div className="cc-kpi-card"><div>Total Talk Time</div><strong>{Math.round(Number(data.totalDuration || 0) / 60)}m</strong></div>
-            <div className="cc-kpi-card"><div>Avg Wait Time</div><strong>{Number(data.waitTime?.avgSec || 0)}s</strong></div>
-            <div className="cc-kpi-card"><div>Voicemail Y/N</div><strong>{Number(data.voicemailStats?.yes || 0)}/{Number(data.voicemailStats?.no || 0)}</strong></div>
-            <div className="cc-kpi-card"><div>Recorded Y/N</div><strong>{Number(data.recordedStats?.yes || 0)}/{Number(data.recordedStats?.no || 0)}</strong></div>
+            <div className="cc-kpi-card"><div>Total Talk Time</div><strong>{formatTalkTime(data.totalDuration)}</strong></div>
           </div>
           <div className={loading ? "cc-loading-block" : ""}>
           <table className="cc-table">
