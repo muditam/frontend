@@ -288,9 +288,6 @@ export default function CallingCenterManagerDashboard() {
             <div className="cc-kpi-card"><div>Outgoing</div><strong>{data.outgoing || 0}</strong></div>
             <div className="cc-kpi-card"><div>Answer Rate</div><strong>{Number(data.answeredRate || 0).toFixed(2)}%</strong></div>
             <div className="cc-kpi-card"><div>Total Talk Time</div><strong>{Math.round(Number(data.totalDuration || 0) / 60)}m</strong></div>
-            <div className="cc-kpi-card"><div>Avg Wait Time</div><strong>{Number(data.waitTime?.avgSec || 0)}s</strong></div>
-            <div className="cc-kpi-card"><div>Voicemail Y/N</div><strong>{Number(data.voicemailStats?.yes || 0)}/{Number(data.voicemailStats?.no || 0)}</strong></div>
-            <div className="cc-kpi-card"><div>Recorded Y/N</div><strong>{Number(data.recordedStats?.yes || 0)}/{Number(data.recordedStats?.no || 0)}</strong></div>
           </div>
           <div className={loading ? "cc-loading-block" : ""}>
           <table className="cc-table">
