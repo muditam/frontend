@@ -13,6 +13,7 @@ import {
   CircularProgress,
   Alert,
   Button,
+  Chip,
 } from "@mui/material";
 import axios from "axios";
 import { useParams } from "react-router-dom";
@@ -173,6 +174,7 @@ const RetentionDataView = ({ filterType }) => {
                 <TableCell>Dosage Ordered</TableCell>
                 <TableCell>Amount Paid</TableCell>
                 <TableCell>Mode of Payment</TableCell>
+                <TableCell>Order ID / Status</TableCell>
                 <TableCell>Delivery Status</TableCell>
                 <TableCell>Order Created By</TableCell>
                 <TableCell>Actions</TableCell>
@@ -189,6 +191,20 @@ const RetentionDataView = ({ filterType }) => {
                     <TableCell>{sale.dosageOrdered}</TableCell>
                     <TableCell>{sale.amountPaid}</TableCell>
                     <TableCell>{sale.modeOfPayment}</TableCell>
+                    <TableCell>
+                      <Box sx={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 0.5 }}>
+                        <Typography variant="body2">{sale.orderId || "—"}</Typography>
+                        {sale.orderStatusTags?.map((status) => (
+                          <Chip
+                            key={status}
+                            size="small"
+                            label={status}
+                            color={status === "Refunded" || status === "Voided" ? "warning" : "default"}
+                            variant="outlined"
+                          />
+                        ))}
+                      </Box>
+                    </TableCell>
                     <TableCell>{sale.deliveryStatus}</TableCell>
                     <TableCell>{sale.orderCreatedBy}</TableCell>
                     <TableCell>{sale.actions}</TableCell>
@@ -196,7 +212,7 @@ const RetentionDataView = ({ filterType }) => {
                 ))
               ) : (
                 <TableRow>
-                  <TableCell colSpan={10} style={{ textAlign: "center" }}>
+                  <TableCell colSpan={11} style={{ textAlign: "center" }}>
                     No sales data available
                   </TableCell>
                 </TableRow>
