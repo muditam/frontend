@@ -8,6 +8,7 @@ import {
   MenuItem,
   Select,
   FormControl,
+  FormHelperText,
   Checkbox,
   ListItemText,
   Drawer,
@@ -130,7 +131,11 @@ const RetentionSales = ({ inactiveAgentsOnly = false }) => {
   const [filterOpen, setFilterOpen] = useState(false);
   const [shipmentStatusError, setShipmentStatusError] = useState("");
   const [inactiveAgentOptions, setInactiveAgentOptions] = useState([]);
+  const [inactiveAgentsLoading, setInactiveAgentsLoading] = useState(inactiveAgentsOnly);
+  const [inactiveAgentsError, setInactiveAgentsError] = useState("");
+  const [inactiveAgentsRetry, setInactiveAgentsRetry] = useState(0);
   const [totalLeadsCount, setTotalLeadsCount] = useState(null);
+  const [salesLoadError, setSalesLoadError] = useState("");
   const [loading, setLoading] = useState(false);
   const shipmentRequestId = useRef(0);
   const fetchRequestId = useRef(0);
@@ -171,13 +176,15 @@ const RetentionSales = ({ inactiveAgentsOnly = false }) => {
     const controller = new AbortController();
     salesAbortController.current = controller;
     setLoading(true);
+    setSalesLoadError("");
+    if (inactiveAgentsOnly && !cursor) setTotalLeadsCount(null);
     try {
       const params = {
         limit: pageSize,
         shipmentMode: "local",
         ...(inactiveAgentsOnly ? { inactiveAgentsOnly: "true" } : {}),
         ...(cursor ? { cursor } : {}),
-        ...(loggedInUser?.role === "Retention Agent" ? { orderCreatedBy: loggedInUser.fullName } : {}),
+        ...(!inactiveAgentsOnly && loggedInUser?.role === "Retention Agent" ? { orderCreatedBy: loggedInUser.fullName } : {}),
         ...(filtersToApply.dateFrom ? { dateFrom: filtersToApply.dateFrom } : {}),
         ...(filtersToApply.dateTo ? { dateTo: filtersToApply.dateTo } : {}),
         ...(filtersToApply.name ? { name: filtersToApply.name } : {}),
@@ -193,7 +200,11 @@ const RetentionSales = ({ inactiveAgentsOnly = false }) => {
       });
       const result = response.data;
       if (requestId !== fetchRequestId.current) return;
-      if (Number.isSafeInteger(result?.totalLeadsCount)) setTotalLeadsCount(result.totalLeadsCount);
+      if (Number.isSafeInteger(result?.totalLeadsCount) && result.totalLeadsCount >= 0) {
+        setTotalLeadsCount(result.totalLeadsCount);
+      } else if (inactiveAgentsOnly && !cursor) {
+        setTotalLeadsCount(Array.isArray(result?.items) && result.items.length === 0 && !result.hasMore ? 0 : null);
+      }
       const data = (result?.items || []).filter((sale) => !isCancelledSale(sale));
       // An unsaved "Add New Sale" draft only exists in local state, so a
       // page/filter fetch would otherwise silently drop it. Carry it forward.
@@ -212,7 +223,18 @@ const RetentionSales = ({ inactiveAgentsOnly = false }) => {
     } catch (error) {
       if (requestId !== fetchRequestId.current || error.code === "ERR_CANCELED") return;
       console.error("Error fetching retention sales:", error.response || error); 
-      alert("Failed to load sales data. Please try again.");
+      if (inactiveAgentsOnly) {
+        setAllSales([]);
+        setDisplayedSales([]);
+        setTotalLeadsCount(null);
+        setHasMore(false);
+        setNextCursor(null);
+        setPageCursors([null]);
+        setCurrentPage(0);
+        setSalesLoadError("Sales could not be loaded for these filters. Please retry.");
+      } else {
+        alert("Failed to load sales data. Please try again.");
+      }
     } finally {
       if (requestId === fetchRequestId.current) setLoading(false);
   }
@@ -228,15 +250,28 @@ const RetentionSales = ({ inactiveAgentsOnly = false }) => {
   useEffect(() => {
     if (!inactiveAgentsOnly) return undefined;
     const controller = new AbortController();
+    setInactiveAgentsLoading(true);
+    setInactiveAgentsError("");
     api.get("/api/retention-sales/inactive-agents", { signal: controller.signal, timeout: 7000 })
       .then(({ data }) => {
-        if (!controller.signal.aborted) setInactiveAgentOptions(Array.isArray(data?.agents) ? data.agents : []);
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(data?.agents) || data.agents.some((name) => typeof name !== "string" || !name.trim())) {
+          throw new Error("Invalid inactive agent list response");
+        }
+        setInactiveAgentOptions(data.agents);
       })
       .catch((error) => {
-        if (!controller.signal.aborted) console.warn("Could not load inactive retention agent options:", error.message);
-      });
+        if (controller.signal.aborted) return;
+        console.warn("Could not load inactive retention agent options:", error.message);
+        setInactiveAgentsError(error.response?.status === 403
+          ? "You do not have permission to load inactive agents. Ask an admin to check your access."
+          : error.response?.status === 401
+            ? "Your session has expired. Sign in again to load inactive agents."
+            : "Inactive agents could not be loaded. Please retry.");
+      })
+      .finally(() => { if (!controller.signal.aborted) setInactiveAgentsLoading(false); });
     return () => controller.abort();
-  }, [inactiveAgentsOnly]);
+  }, [inactiveAgentsOnly, inactiveAgentsRetry]);
 
   const handleInputChange = (e, id, field) => {
     setEditedSales((prev) => ({
@@ -384,6 +419,7 @@ const RetentionSales = ({ inactiveAgentsOnly = false }) => {
       dateTo: "",
       name: "",
       contactNumber: "",
+      orderCreatedBy: "",
       productsOrdered: [],
       dosageOrdered: "",
       modeOfPayment: "",
@@ -586,7 +622,10 @@ const RetentionSales = ({ inactiveAgentsOnly = false }) => {
       </Button>}
 
       {inactiveAgentsOnly && (
-        <Box sx={{
+        <Box component="form" aria-label="Inactive sales filters" onSubmit={(event) => {
+          event.preventDefault();
+          if (!loading) applyFilters(filters);
+        }} sx={{
           mb: 2, p: { xs: 1.5, md: 2 }, border: "1px solid #dce3ec", borderRadius: 2,
           backgroundColor: "#f8fafc", display: "grid",
           gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(180px, 1fr))", lg: "1.4fr 1.2fr 1.2fr 1.2fr auto auto" },
@@ -597,12 +636,16 @@ const RetentionSales = ({ inactiveAgentsOnly = false }) => {
           <TextField size="small" label="Phone number" value={filters.contactNumber}
             onChange={(e) => setFilters((prev) => ({ ...prev, contactNumber: e.target.value }))} />
           <FormControl size="small">
-            <InputLabel id="inactive-sales-agent-label">Order created by</InputLabel>
-            <Select labelId="inactive-sales-agent-label" label="Order created by" value={filters.orderCreatedBy}
+            <InputLabel id="inactive-sales-agent-label" shrink>Order created by</InputLabel>
+            <Select labelId="inactive-sales-agent-label" label="Order created by" displayEmpty value={filters.orderCreatedBy ?? ""}
+              disabled={inactiveAgentsLoading || Boolean(inactiveAgentsError)}
               onChange={(e) => setFilters((prev) => ({ ...prev, orderCreatedBy: e.target.value }))}>
-              <MenuItem value="">All inactive agents</MenuItem>
+              <MenuItem value="">{inactiveAgentsLoading ? "Loading agents…" : "All inactive agents"}</MenuItem>
               {inactiveAgentOptions.map((agentName) => <MenuItem key={agentName} value={agentName}>{agentName}</MenuItem>)}
             </Select>
+            {!inactiveAgentsLoading && !inactiveAgentsError && inactiveAgentOptions.length === 0 && (
+              <FormHelperText>No inactive agents with sales were found.</FormHelperText>
+            )}
           </FormControl>
           <FormControl size="small">
             <InputLabel id="inactive-sales-shipment-label">Shipment status</InputLabel>
@@ -613,13 +656,26 @@ const RetentionSales = ({ inactiveAgentsOnly = false }) => {
               {shipmentStatusOptions.map((status) => <MenuItem key={status} value={status}>{status}</MenuItem>)}
             </Select>
           </FormControl>
-          <Button variant="contained" disabled={loading} onClick={() => applyFilters(filters)}
+          <Button type="submit" variant="contained" disabled={loading}
             sx={{ backgroundColor: "#17263f", minHeight: 40 }}>Search</Button>
-          <Button variant="outlined" disabled={loading} onClick={resetFilters}
+          <Button type="button" variant="outlined" disabled={loading} onClick={resetFilters}
             sx={{ minHeight: 40, color: "#17263f", borderColor: "#cbd5e1" }}>Clear</Button>
         </Box>
       )}
 
+      {inactiveAgentsOnly && inactiveAgentsError && (
+        <Alert severity="error" sx={{ mb: 2 }} action={
+          <Button color="inherit" disabled={inactiveAgentsLoading} onClick={() => {
+            setInactiveAgentsLoading(true);
+            setInactiveAgentsRetry((attempt) => attempt + 1);
+          }}>Retry agents</Button>
+        }>{inactiveAgentsError}</Alert>
+      )}
+      {salesLoadError && (
+        <Alert severity="error" sx={{ mb: 2 }} action={
+          <Button color="inherit" disabled={loading} onClick={() => fetchSales({ pageIndex: 0, resetPagination: true })}>Retry</Button>
+        }>{salesLoadError}</Alert>
+      )}
       {shipmentStatusError && (
         <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setShipmentStatusError("")}>
           {shipmentStatusError}
@@ -878,7 +934,7 @@ const RetentionSales = ({ inactiveAgentsOnly = false }) => {
 ) : currentSales.length === 0 ? (
   <TableRow>
     <TableCell colSpan={inactiveAgentsOnly ? 14 : 15} align="center">
-      {hasMore ? "No matching sales on this page. Continue to the next page." : "No sales match these filters."}
+      {salesLoadError ? "Sales are unavailable. Retry the search." : hasMore ? "No matching sales on this page. Continue to the next page." : "No sales match these filters."}
     </TableCell>
   </TableRow>
 ) : (
@@ -958,6 +1014,7 @@ const RetentionSales = ({ inactiveAgentsOnly = false }) => {
                 </TableCell>
                 <TableCell>
                   <TextField
+                    disabled={inactiveAgentsOnly}
                     value={
                       editedSales[sale._id]?.dosageOrdered ||
                       sale.dosageOrdered ||
