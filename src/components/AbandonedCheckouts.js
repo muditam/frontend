@@ -156,7 +156,8 @@ export default function AbandonedCheckouts() {
   const [agentEmployeeId, setAgentEmployeeId] = useState(null);
 
   // Admins can view the full queue; agents are forced to their own assigned carts.
-  const [assignedFilter, setAssignedFilter] = useState("");
+  // Keep assigned checkouts out of the default queue; admins can opt in via the filter.
+  const [assignedFilter, setAssignedFilter] = useState("unassigned");
   const effectiveAssigned = isAgent ? "assigned" : assignedFilter; // NEW: derived
 
   const customRange = useMemo(
