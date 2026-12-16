@@ -6,7 +6,9 @@ import { configureStore } from '@reduxjs/toolkit';
 import axios from 'axios';
 import cartReducer, {
   addToCart,
+  setAddressConfirmed,
   setAddresses,
+  setConfirmedAddress,
   setCustomerId,
   setCustomerName,
   setPhoneNumber,
@@ -16,7 +18,7 @@ import CartDrawer from './CartDrawer';
 import RepunchOrdersPage from './RepunchOrdersPage';
 
 jest.mock('axios', () => {
-  const client = { get: jest.fn(), post: jest.fn() };
+  const client = { get: jest.fn(), post: jest.fn(), isCancel: jest.fn(() => false) };
   return { ...client, create: () => client };
 });
 jest.mock('react-confetti', () => () => null);
@@ -97,6 +99,33 @@ test('repunch checkout replaces a stale RTO identity with the current trusted id
     shippingAddress: { firstName: 'Current', lastName: 'Customer', phone: '8888888888' },
     billingAddress: { firstName: 'Current', lastName: 'Customer', phone: '8888888888' },
   });
+});
+
+test('repunch checkout prefills editable payment mode and discount from the original order', async () => {
+  const store = createRepunchStore(source);
+  store.dispatch(addToCart({ product: { id: 1, title: 'Test Product' }, variant: { id: 123, title: '1 Bottle', price: '1475' }, quantity: 1 }));
+  store.dispatch(setConfirmedAddress({ fullName: source.customerName, phone: source.contactNumber, address1: 'Test Road', city: 'Delhi', state: 'Delhi', pincode: '110001', country: 'India' }));
+  store.dispatch(setAddressConfirmed(true));
+  axios.get.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/customer-identity')
+    ? { ...trustedIdentity, paymentMethod: 'Partial Paid', appliedDiscount: 125.5 }
+    : [] }));
+
+  render(<Provider store={store}><CartDrawer repunchSource={source} closeDrawer={() => {}} /></Provider>);
+
+  await waitFor(() => expect(store.getState().cart.paymentMethod).toBe('Partial Paid'));
+  expect(store.getState().cart).toMatchObject({
+    discountType: 'amount',
+    discountValue: '125.5',
+    appliedDiscount: 125.5,
+    transactionId: '',
+  });
+  fireEvent.click(screen.getByRole('button', { name: /^Payment$/i }));
+  await screen.findByText('Select Payment Method');
+  const paymentSelect = screen.getAllByRole('combobox').find((element) => element.textContent === 'Partial Paid');
+  expect(paymentSelect).toBeTruthy();
+  fireEvent.mouseDown(paymentSelect);
+  fireEvent.click(screen.getByRole('option', { name: 'COD' }));
+  expect(store.getState().cart.paymentMethod).toBe('COD');
 });
 
 test('normal checkout still warns when customer details invalidate a 7-day link', async () => {

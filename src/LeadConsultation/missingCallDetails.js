@@ -47,7 +47,8 @@ const FOLLOWUP_EQUIVALENTS = {
   "presales.hba1c": followup => followup?.hba1cValue,
   "presales.fastingSugar": followup => followup?.currentSugar?.fasting,
   "presales.ppSugar": followup => followup?.currentSugar?.pp,
-  "presales.notes": followup => followup?.rtNotes,
+  // Retention follow-ups use `note`; keep the older `rtNotes` name for legacy records.
+  "presales.notes": followup => followup?.note || followup?.rtNotes,
 };
 
 function isRecorded(records, section, key) {

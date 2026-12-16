@@ -17,7 +17,7 @@ import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import { getCachedData } from "../utils/apiCache";
 
-const API_BASE = "https://muditamleads-14f32a10d7f7.herokuapp.com";
+const API_BASE = (process.env.REACT_APP_API_BASE_URL || "https://muditamleads-14f32a10d7f7.herokuapp.com").replace(/\/+$/, "");
 const DELIVERED_HISTORY_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const isTechHelperDepartment = (employee = {}) =>
@@ -41,11 +41,13 @@ const DeliveredSalesRecord = () => {
     const fetchData = async () => {
       setLoading(true);
       try {
-        const cacheKey = `delivered-history:list:${storedUser?.role || "all"}:${storedUser?.fullName || "all"}`;
+        const cacheKey = `delivered-history:list:v2:${storedUser?.role || "all"}:${storedUser?.fullName || "all"}`;
         const list = await getCachedData(
           cacheKey,
           async () => {
             const res = await axios.get(`${API_BASE}/api/deliver-history`, {
+              timeout: 15000,
+              withCredentials: true,
               params: {
                 role: storedUser?.role,
                 fullName: storedUser?.fullName,
