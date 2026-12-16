@@ -1305,121 +1305,40 @@ const totalUnassigned = useMemo(
 
   const handleAssignSave = async (assetId, payload) => {
     try {
-      const listAsset = items.find((a) => a._id === assetId);
-      if (!listAsset) return;
-      const existing = await fetchAssetDetails(listAsset);
+      const assignedName = String(payload.allocatedTo || "").trim();
+      const employee = assignedName
+        ? employeeList.find(
+            (entry) =>
+              String(entry.name || "").trim().toLowerCase() ===
+              assignedName.toLowerCase()
+          )
+        : null;
 
-      // 1️⃣ Update local state only (no localStorage)
+      if (assignedName && !employee) {
+        throw new Error("The selected employee could not be verified. Refresh the employee list and try again.");
+      }
+
+      // The backend updates the asset and its active allotment in one transaction.
+      // Do not change the visible row until that operation has succeeded.
+      const response = await api.post(`/api/assets/${assetId}/assign`, {
+        employeeId: employee?.id || employee?.employeeId || "",
+        employeeCode: String(payload.employeeId || "").trim(),
+        issuedDate: payload.issuedDate || "",
+      });
+      const savedAsset = response.data;
+
       setItems((prev) =>
-        prev.map((a) =>
-          a._id === assetId
-            ? { ...a, ...payload, updatedAt: new Date().toISOString() }
-            : a
+        prev.map((asset) =>
+          asset._id === assetId
+            ? {
+                ...asset,
+                ...savedAsset,
+                allocatedTo: savedAsset.allocatedTo || savedAsset.allottedTo || "",
+                employeeId: savedAsset.employeeId || savedAsset.emp_id || "",
+              }
+            : asset
         )
       );
-
-      // 2️⃣ ALSO sync assignment into DB (Assets collection)
-      try {
-        // Build same kind of payload that AddEditDialog uses
-        const itemsArr = getItemsArr(existing);
-        const first = itemsArr[0] || {};
-
-        const name = existing.name || first.type || "Asset";
-        const brand = existing.brand || first.brand || "";
-        const model = existing.model || first.model || "NA";
-        const company = existing.company || brand || "NA";
-
-        const imageUrls = Array.isArray(existing.imageUrls)
-          ? existing.imageUrls
-          : Array.isArray(existing.images)
-          ? existing.images
-          : [];
-
-        const assignPayload = {
-          name,
-          company,
-          brand,
-          model,
-          assetCode: existing.assetCode,
-          imageUrls,
-          allottedTo: payload.allocatedTo?.trim() || "",
-          emp_id: payload.employeeId?.trim() || "",
-          issuedDate: payload.issuedDate || "",
-        };
-
-        await api.put(
-          `/api/assets/${assetId}`,
-          assignPayload
-        );
-      } catch (e) {
-        console.error("Failed to sync assignment to DB", e);
-      }
-
-      // 3️⃣ Map allocatedTo (employee name) -> Employee Mongo _id (for allotment)
-      let employeeMongoId = null;
-      if (payload.allocatedTo) {
-        try {
-          const data = await getCachedData(
-            "add-assets:all-employees",
-            async () => {
-              const res = await api.get(`/api/employees`);
-              return res.data;
-            },
-            ADD_ASSET_EMPLOYEE_CACHE_TTL_MS
-          );
-          const list = Array.isArray(data) ? data : [];
-
-          const emp = list.find(
-            (e) =>
-              e.fullName &&
-              e.fullName.trim().toLowerCase() ===
-                payload.allocatedTo.trim().toLowerCase()
-          );
-          if (emp) {
-            employeeMongoId = emp._id;
-          }
-        } catch (e) {
-          console.error("Failed to fetch employees for allotment mapping", e);
-        }
-      }
-
-      // 4️⃣ If we found a matching Employee, create an entry in Asset Allotment
-      if (employeeMongoId) {
-        const updatedAsset = { ...existing, ...payload };
-
-        const itemsArr2 = getItemsArr(updatedAsset);
-        const first2 = itemsArr2[0] || {};
-
-        const baseImgs = Array.isArray(updatedAsset.imageUrls)
-          ? updatedAsset.imageUrls
-          : Array.isArray(updatedAsset.images)
-          ? updatedAsset.images
-          : [];
-
-        const name2 = first2.type || updatedAsset.name || "Asset";
-        const company2 = first2.brand || updatedAsset.company || "NA";
-        const model2 = first2.model || updatedAsset.model || "NA";
-
-        const allotmentPayload = {
-          employeeId: employeeMongoId, // Mongo _id
-          name: name2,
-          company: company2,
-          model: model2,
-          assetCode: updatedAsset.assetCode,
-          allotmentImageUrls: baseImgs,
-          employeeCode:
-            (payload.employeeId || updatedAsset.employeeId || "").trim(),
-        };
-
-        await api.post(
-          `/api/asset-allotments`,
-          allotmentPayload
-        );
-      } else {
-        console.warn(
-          "Could not map allocatedTo to Employee._id, skipping asset-allotment creation"
-        );
-      }
 
       setSnack({
         open: true,
@@ -1429,10 +1348,15 @@ const totalUnassigned = useMemo(
       clearAssetCaches();
     } catch (err) {
       console.error("handleAssignSave error:", err.response?.data || err);
+      clearAssetCaches();
+      await fetchAssets();
       setSnack({
         open: true,
-        msg: "Assignment saved, but allotment sync failed",
-        severity: "warning",
+        msg:
+          err.response?.data?.message ||
+          err.message ||
+          "Assignment could not be confirmed. The inventory was refreshed from the server.",
+        severity: "error",
       });
     }
   };
@@ -1827,19 +1751,13 @@ const isAssigned = !!(
 
   <TableCell>
   <Stack spacing={0.5}>
-    {!isAssigned ? (
-      <Button
-        size="small"
-        variant="contained"
-        onClick={() => setAssignAsset(a)}
-      >
-        Assign
-      </Button>
-    ) : (
-      <Typography variant="body2" sx={{ fontWeight: 600 }}>
-        Assigned
-      </Typography>
-    )}
+    <Button
+      size="small"
+      variant={isAssigned ? "outlined" : "contained"}
+      onClick={() => setAssignAsset(a)}
+    >
+      {isAssigned ? "Reassign" : "Assign"}
+    </Button>
 
     {isAssigned && (
       <Stack spacing={0.25}>
