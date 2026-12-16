@@ -212,16 +212,38 @@ const LeadList = ({
   }, [customers, filterStatus, selectedFilters]);
 
   useEffect(() => {
+    if (!open) return undefined;
+    const controller = new AbortController();
+    let retryTimer;
     async function fetchLocations() {
+      let retry = false;
       try {
-        const { data } = await api.get("/api/lead-locations", { timeout: 8000 });
-        setLocations(Array.isArray(data?.locations) ? data.locations : []);
+        const { data } = await api.get("/api/lead-locations", {
+          timeout: 8000,
+          signal: controller.signal,
+          // Avoid fallback responses cached by the previous endpoint version.
+          params: { v: 2 },
+        });
+        if (controller.signal.aborted) return;
+        if (Array.isArray(data?.locations) && data.locations.length) {
+          setLocations(data.locations);
+        }
+        retry = Boolean(data?.fallback || data?.stale || !data?.locations?.length);
       } catch (e) {
+        if (controller.signal.aborted) return;
         console.error("Error fetching locations", e);
+        retry = true;
+      }
+      if (retry && !controller.signal.aborted) {
+        retryTimer = setTimeout(fetchLocations, 30000);
       }
     }
     fetchLocations();
-  }, []);
+    return () => {
+      controller.abort();
+      clearTimeout(retryTimer);
+    };
+  }, [open]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
