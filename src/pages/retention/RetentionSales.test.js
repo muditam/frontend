@@ -19,6 +19,146 @@ const saleRow = (id) => ({ _id: id, orderId: id, name: `Customer ${id}`, amountP
 const pageResult = (id, hasMore = false) => ({ data: { items: [saleRow(id)], hasMore, nextCursor: hasMore ? 'cursor-2' : null } });
 const pending = () => { let resolve, reject; const promise = new Promise((a,b) => { resolve=a; reject=b; }); return { promise, resolve, reject }; };
 
+test('permitted Retention Agents can view all inactive sales and select or clear an inactive owner', async () => {
+  sessionStorage.setItem('user', JSON.stringify({
+    fullName: 'Active Senior Agent', role: 'Retention Agent',
+    permissions: { menubar: { inactiveSalesSheet: true } },
+  }));
+  axios.get.mockImplementation((url) => Promise.resolve(url.endsWith('/inactive-agents')
+    ? { data: { agents: ['Priya'] } }
+    : { data: { items: [saleRow('MA100')], hasMore: false, totalLeadsCount: 1 } }));
+  render(<RetentionSales inactiveAgentsOnly />);
+  await screen.findByDisplayValue('MA100');
+  expect(screen.getByText('Total leads: 1')).toBeTruthy();
+  expect(screen.getByRole('combobox', { name: 'Order created by' }).textContent).toBe('All inactive agents');
+  const pageRequests = () => axios.get.mock.calls.filter(([url]) => url === '/api/retention-sales/page');
+  expect(pageRequests()[0][1].params).toEqual({
+    limit: 50, shipmentMode: 'local', inactiveAgentsOnly: 'true',
+  });
+
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Order created by' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Priya' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+  await waitFor(() => expect(pageRequests()).toHaveLength(2));
+  expect(pageRequests()[1][1].params.orderCreatedBy).toBe('Priya');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Clear' }).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+  await waitFor(() => expect(pageRequests()).toHaveLength(3));
+  expect(pageRequests()[2][1].params.orderCreatedBy).toBeUndefined();
+  expect(pageRequests()[2][1].params.inactiveAgentsOnly).toBe('true');
+  expect(screen.getByRole('combobox', { name: 'Order created by' }).textContent).toBe('All inactive agents');
+  const consoleMessages = [...console.warn.mock.calls, ...console.error.mock.calls]
+    .map((args) => args.join(' ')).join('\n');
+  expect(consoleMessages).not.toMatch(/out-of-range|uncontrolled|controlled/i);
+});
+
+test.each([undefined, 0])('empty inactive searches reset the previous total (response total: %s)', async (totalLeadsCount) => {
+  const page = jest.fn()
+    .mockResolvedValueOnce({ data: { items: [saleRow('OLD')], totalLeadsCount: 777, hasMore: false } })
+    .mockResolvedValueOnce({ data: { items: [], hasMore: false, totalLeadsCount } });
+  axios.get.mockImplementation((url) => url.endsWith('/inactive-agents')
+    ? Promise.resolve({ data: { agents: ['Reactivated Agent'] } }) : page());
+  render(<RetentionSales inactiveAgentsOnly />);
+  await screen.findByText('Total leads: 777');
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Order created by' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Reactivated Agent' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+  await screen.findByText('Total leads: 0');
+  expect(screen.queryByDisplayValue('OLD')).toBeNull();
+  expect(screen.getByText('No sales match these filters.')).toBeTruthy();
+});
+
+test('failed inactive searches clear stale data, show unavailable total, and retry the current filters', async () => {
+  const failedSearch = pending();
+  const page = jest.fn()
+    .mockResolvedValueOnce({ data: { items: [saleRow('OLD')], totalLeadsCount: 777, hasMore: true, nextCursor: 'old-cursor' } })
+    .mockReturnValueOnce(failedSearch.promise)
+    .mockResolvedValueOnce({ data: { items: [saleRow('NEW')], totalLeadsCount: 1, hasMore: false } });
+  axios.get.mockImplementation((url, config) => url.endsWith('/inactive-agents')
+    ? Promise.resolve({ data: { agents: [] } }) : page(config));
+  render(<RetentionSales inactiveAgentsOnly />);
+  await screen.findByText('Total leads: 777');
+  fireEvent.change(screen.getByLabelText('Customer name'), { target: { value: 'New customer' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+  expect(screen.queryByText('Total leads: 777')).toBeNull();
+  await act(async () => failedSearch.reject(new Error('Server down')));
+  await screen.findByText('Sales could not be loaded for these filters. Please retry.');
+  expect(screen.getByText('Total leads: —')).toBeTruthy();
+  expect(screen.queryByDisplayValue('OLD')).toBeNull();
+  expect(screen.queryByText('No sales match these filters.')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Go to next page' }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await screen.findByDisplayValue('NEW');
+  expect(screen.getByText('Total leads: 1')).toBeTruthy();
+  expect(page.mock.calls[2][0].params.name).toBe('New customer');
+  expect(page.mock.calls[2][0].params.cursor).toBeUndefined();
+  expect(screen.queryByText('Sales could not be loaded for these filters. Please retry.')).toBeNull();
+});
+
+test.each(['timeout', 'invalid response'])('agent-list %s is visible and can be retried without hiding sales', async (failure) => {
+  const retry = pending();
+  const agentList = jest.fn();
+  if (failure === 'timeout') agentList.mockRejectedValueOnce(new Error('Timed out'));
+  else agentList.mockResolvedValueOnce({ data: { agents: null } });
+  agentList.mockReturnValueOnce(retry.promise);
+  axios.get.mockImplementation((url) => url.endsWith('/inactive-agents')
+    ? agentList() : Promise.resolve({ data: { items: [saleRow('MA100')], totalLeadsCount: 1, hasMore: false } }));
+  render(<RetentionSales inactiveAgentsOnly />);
+  await screen.findByText('Inactive agents could not be loaded. Please retry.');
+  expect(screen.getByDisplayValue('MA100')).toBeTruthy();
+  expect(screen.getByText('Total leads: 1')).toBeTruthy();
+  expect(screen.getByRole('combobox', { name: 'Order created by' }).getAttribute('aria-disabled')).toBe('true');
+  expect(screen.queryByText('No inactive agents with sales were found.')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry agents' }));
+  await waitFor(() => expect(agentList).toHaveBeenCalledTimes(2));
+  expect(screen.getByText('Loading agents…')).toBeTruthy();
+  await act(async () => retry.resolve({ data: { agents: ['Priya'] } }));
+  expect(screen.queryByText('Inactive agents could not be loaded. Please retry.')).toBeNull();
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Order created by' }));
+  expect(await screen.findByRole('option', { name: 'Priya' })).toBeTruthy();
+});
+
+test.each([
+  [401, 'Your session has expired. Sign in again to load inactive agents.'],
+  [403, 'You do not have permission to load inactive agents. Ask an admin to check your access.'],
+])('agent-list HTTP %s shows an access message', async (status, message) => {
+  axios.get.mockImplementation((url) => url.endsWith('/inactive-agents')
+    ? Promise.reject({ response: { status } })
+    : Promise.resolve({ data: { items: [], totalLeadsCount: 0, hasMore: false } }));
+  render(<RetentionSales inactiveAgentsOnly />);
+  await screen.findByText(message);
+  expect(screen.queryByText('No inactive agents with sales were found.')).toBeNull();
+});
+
+test.each([
+  ['Customer name', 'Priya', 'name'],
+  ['Phone number', '9876', 'contactNumber'],
+])('submitting the inactive filters uses %s and prevents duplicate pending searches', async (label, value, parameter) => {
+  const search = pending();
+  const page = jest.fn()
+    .mockResolvedValueOnce({ data: { items: [], totalLeadsCount: 0, hasMore: false } })
+    .mockReturnValueOnce(search.promise);
+  axios.get.mockImplementation((url, config) => url.endsWith('/inactive-agents')
+    ? Promise.resolve({ data: { agents: [] } }) : page(config));
+  render(<RetentionSales inactiveAgentsOnly />);
+  await screen.findByText('Total leads: 0');
+  const input = screen.getByLabelText(label);
+  fireEvent.change(input, { target: { value } });
+  const form = screen.getByRole('form', { name: 'Inactive sales filters' });
+  expect(input.closest('form')).toBe(form);
+  expect(screen.getByRole('button', { name: 'Search' }).type).toBe('submit');
+  expect(screen.getByRole('button', { name: 'Clear' }).type).toBe('button');
+  // Enter in either input uses the browser's native form submission.
+  fireEvent.submit(form);
+  await waitFor(() => expect(page).toHaveBeenCalledTimes(2));
+  expect(page.mock.calls[1][0].params[parameter]).toBe(value);
+  expect(page.mock.calls[1][0].params.cursor).toBeUndefined();
+  fireEvent.submit(form);
+  expect(page).toHaveBeenCalledTimes(2);
+  await act(async () => search.resolve({ data: { items: [saleRow('MATCH')], totalLeadsCount: 1, hasMore: false } }));
+  await screen.findByDisplayValue('MATCH');
+});
+
 test('shows voided sales but excludes cancelled sales', async () => {
   sessionStorage.clear();
   sessionStorage.setItem('user', JSON.stringify({ fullName: 'Muskan Panwar', role: 'Retention Agent' }));
