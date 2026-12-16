@@ -5,6 +5,7 @@ import {
   copyAddress,
   mergeOrderLink,
   fmt,
+  getCompletedOrderPricing,
   getPaymentProcessingMessage,
   getOnlinePaymentOfferState,
   isPaymentActionLocked,
@@ -48,6 +49,40 @@ describe("order-link Razorpay verification recovery", () => {
   test("preserves paise in checkout amounts and savings", () => {
     expect(fmt(441.75)).toBe("₹441.75");
     expect(fmt(23.25)).toBe("₹23.25");
+  });
+
+  test("completed prepaid checkout uses the authoritative final total and combined savings", () => {
+    expect(getCompletedOrderPricing({
+      status: "order_created",
+      paymentMode: "COD",
+      finalPaymentMode: "Prepaid",
+      finalTotal: 20446.14,
+      amountPaid: 20446.14,
+      totals: {
+        subtotal: 22655,
+        agentDiscount: 1132.75,
+        codTotal: 21522.25,
+        onlineDiscount: 1076.11,
+        fullOnlineTotal: 20446.14,
+      },
+    })).toEqual({
+      total: 20446.14,
+      onlineDiscount: 1076.11,
+      totalSavings: 2208.86,
+    });
+  });
+
+  test("completed pricing falls back safely for older order-link responses", () => {
+    expect(getCompletedOrderPricing({
+      finalPaymentMode: "Prepaid",
+      amountPaid: 441.75,
+      totals: { agentDiscount: 0, onlineDiscount: 23.25, codTotal: 465, fullOnlineTotal: 441.75 },
+    })).toEqual({ total: 441.75, onlineDiscount: 23.25, totalSavings: 23.25 });
+
+    expect(getCompletedOrderPricing({
+      finalPaymentMode: "COD",
+      totals: { agentDiscount: 25, onlineDiscount: 0, codTotal: 475 },
+    })).toEqual({ total: 475, onlineDiscount: 0, totalSavings: 25 });
   });
 
   test("shows the configured saving only while the online-payment offer is active", () => {
