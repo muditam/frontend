@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import "./CallingCenter.css";
+import useZoomLiveSync from "./useZoomLiveSync";
 
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
 const api = axios.create({ baseURL: API_BASE, withCredentials: true });
@@ -86,6 +87,7 @@ export default function CallingCenterManagerDashboard() {
   });
   const [live, setLive] = useState(false);
   const [error, setError] = useState("");
+  const [hasSnapshot, setHasSnapshot] = useState(false);
   const [loading, setLoading] = useState(true);
   const [preset, setPreset] = useState("today");
   const [startDate, setStartDate] = useState("");
@@ -94,7 +96,7 @@ export default function CallingCenterManagerDashboard() {
   const [agentId, setAgentId] = useState("");
   const [teamLeaderId, setTeamLeaderId] = useState("");
   const [filterOptions, setFilterOptions] = useState({ agents: [], teamLeaders: [] });
-  const hasSuccessfulSnapshot = Boolean(data?.generatedAt);
+  const hasSuccessfulSnapshot = hasSnapshot;
   const customRangeError = preset === "custom" ? getCustomRangeError(startDate, endDate) : "";
   const requestRef = useRef(null);
   const latestSnapshotRef = useRef(0);
@@ -113,7 +115,7 @@ export default function CallingCenterManagerDashboard() {
   }, [preset, startDate, endDate, agentId, teamLeaderId, dataScope]);
 
   const load = useCallback(async ({ silent = false, forceRefresh = false } = {}) => {
-    if (silent && requestRef.current) return;
+    if (silent && !forceRefresh && requestRef.current) return false;
     requestRef.current?.abort();
     const controller = new AbortController();
     requestRef.current = controller;
@@ -122,15 +124,17 @@ export default function CallingCenterManagerDashboard() {
       setError("");
       const params = getRangeParams();
       if (forceRefresh) params.refresh = "1";
-      const { data } = await api.get("/api/zoom/calls/manager/overview", { params, signal: controller.signal });
-      if (controller.signal.aborted) return;
+      const { data } = await api.get("/api/zoom/calls/manager/overview", { params, signal: controller.signal, timeout: 20000 });
+      if (controller.signal.aborted) return false;
       const snapshotTime = Date.parse(data?.generatedAt || "") || 0;
-      if (snapshotTime < latestSnapshotRef.current) return;
+      if (snapshotTime < latestSnapshotRef.current) return false;
       latestSnapshotRef.current = snapshotTime;
       setData(data || {});
+      setHasSnapshot(true);
       if (data?.filterOptions) setFilterOptions(data.filterOptions);
+      return true;
     } catch (err) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return false;
       const message =
         err?.response?.data?.message ||
         err?.message ||
@@ -145,12 +149,14 @@ export default function CallingCenterManagerDashboard() {
       }
     }
   }, [getRangeParams]);
+  const { syncError, appliedSync, phase, syncing, requestSync } = useZoomLiveSync(api, load);
 
   useEffect(() => {
     let disposed = false;
     setLive(false);
     latestSnapshotRef.current = 0;
     setData({ ...EMPTY_DATA });
+    setHasSnapshot(false);
     if (preset === "custom" && customRangeError) {
       setLoading(false);
       setError(customRangeError);
@@ -205,12 +211,13 @@ export default function CallingCenterManagerDashboard() {
         try {
           const payload = JSON.parse(event.data || "{}");
           const snapshotTime = Date.parse(payload?.generatedAt || "") || 0;
-          if (snapshotTime < latestSnapshotRef.current) return;
+          if (snapshotTime < latestSnapshotRef.current) return false;
           latestSnapshotRef.current = snapshotTime;
           setLive(true);
           retryCountRef.current = 0;
           stopPolling();
           setData(payload || {});
+          setHasSnapshot(true);
           if (payload?.filterOptions) setFilterOptions(payload.filterOptions);
           setError("");
           setLoading(false);
@@ -250,12 +257,23 @@ export default function CallingCenterManagerDashboard() {
   return (
     <div className="calling-center-page">
       <div className="cc-card">
-        <div className="cc-head"><strong>Calling Center · Manager Dashboard</strong><button className="cc-btn" onClick={() => load({ forceRefresh: true }).catch(() => {})} disabled={loading || Boolean(customRangeError)}>Refresh{live ? " · Live" : ""}</button></div>
+        <div className="cc-head"><strong>Calling Center · Manager Dashboard</strong><button className="cc-btn" onClick={requestSync} disabled={loading || syncing || Boolean(customRangeError)}>{syncing ? "Syncing Zoom…" : "Refresh"}{live && phase === "ready" && !error ? " · Connected" : ""}</button></div>
         <div className="cc-body">
           {error ? <div className="cc-empty" role="status" style={{ marginBottom: 12 }}>
             {error}{hasSuccessfulSnapshot ? " Showing the last successfully loaded metrics." : ""}
           </div> : null}
           {data?.syncWarning ? <div className="cc-empty" role="status" style={{ marginBottom: 12 }}>{data.syncWarning}</div> : null}
+          <div role="status" style={{ marginBottom: 12 }}>
+            {syncError || (phase === 'applying'
+              ? 'Zoom sync completed. Updating dashboard figures…'
+              : syncing ? 'Syncing latest Zoom calls… Any displayed figures are previously saved data.'
+                : phase === 'ready' && hasSnapshot && !error ? 'Dashboard updated from Zoom.'
+                  : 'Showing saved figures. Latest Zoom data has not been confirmed.')}
+            {appliedSync && <div>
+              {appliedSync.through ? 'Calls synced through: ' : 'Last successful sync: '}
+              {new Date(appliedSync.through || appliedSync.completedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
+            </div>}
+          </div>
           <div className="cc-actions" style={{ marginBottom: 12 }}>
             <select aria-label="Date range preset" className="cc-search" style={{ maxWidth: 190 }} value={preset} onChange={(e) => setPreset(e.target.value)}>
               {PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
@@ -284,7 +302,8 @@ export default function CallingCenterManagerDashboard() {
               </>
             )}
           </div>
-          {(!error || hasSuccessfulSnapshot) && <>
+          {!hasSnapshot && !error && <div role="status" className="cc-empty">Loading saved call data…</div>}
+          {hasSnapshot && <>
           <div className={`cc-kpi ${loading ? "cc-loading-block" : ""}`} style={{ marginBottom: 14 }}>
             <div className="cc-kpi-card"><div>Total Calls</div><strong>{data.total}</strong></div>
             <div className="cc-kpi-card"><div>Answered</div><strong>{data.answered}</strong></div>
