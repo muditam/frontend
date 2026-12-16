@@ -110,6 +110,26 @@ export function buildOrderTrackingUrl(orderName) {
   return ORDER_TRACKING_URL;
 }
 
+export function getCompletedOrderPricing(link) {
+  const totals = link?.totals || {};
+  const finalMode = String(link?.finalPaymentMode || "");
+  const finalTotal = Number(link?.finalTotal);
+  const amountPaid = Number(link?.amountPaid);
+  const fallbackTotal = finalMode === "Prepaid"
+    ? (Number.isFinite(amountPaid) && amountPaid > 0
+      ? amountPaid
+      : Number(totals.fullOnlineTotal || totals.codTotal || 0))
+    : Number(totals.codTotal || 0);
+  const total = Number.isFinite(finalTotal) && finalTotal >= 0 ? finalTotal : fallbackTotal;
+  const onlineDiscount = finalMode === "Prepaid" ? Number(totals.onlineDiscount || 0) : 0;
+
+  return {
+    total,
+    onlineDiscount,
+    totalSavings: Math.round((Number(totals.agentDiscount || 0) + onlineDiscount) * 100) / 100,
+  };
+}
+
 export function mergeOrderLink(current, next, { authoritative = false } = {}) {
   if (!next) return current;
   const sameLink = !current?.id || !next.id || String(current.id) === String(next.id);
@@ -589,13 +609,22 @@ export default function OrderLinkCheckout() {
   }
   const selected = paymentOptions.some((option) => option.key === selectedPayment) ? selectedPayment : paymentOptions[0]?.key;
   const selectedOption = paymentOptions.find((option) => option.key === selected);
-  const prepayDiscount = onlineOfferActive && selected === "prepay"
-    ? Math.max(0, Number(totals.codTotal || 0) - Number(totals.fullOnlineTotal || 0))
-    : 0;
-  const orderTotal = selected === "prepay" ? Number(selectedOption?.amount || 0) : Number(totals.codTotal || 0);
+  const completedPricing = getCompletedOrderPricing(link);
+  const prepayDiscount = isDone
+    ? completedPricing.onlineDiscount
+    : onlineOfferActive && selected === "prepay"
+      ? Math.max(0, Number(totals.codTotal || 0) - Number(totals.fullOnlineTotal || 0))
+      : 0;
+  const orderTotal = isDone
+    ? completedPricing.total
+    : selected === "prepay"
+      ? Number(selectedOption?.amount || 0)
+      : Number(totals.codTotal || 0);
   const payNow = selected === "partial" ? Number(totals.partialAdvance || 0) : Number(selectedOption?.amount || 0);
   const payLater = Math.max(0, Number(totals.codTotal || 0) - Number(totals.partialAdvance || 0));
-  const totalSavings = Number(totals.agentDiscount || 0) + prepayDiscount;
+  const totalSavings = isDone
+    ? completedPricing.totalSavings
+    : Number(totals.agentDiscount || 0) + prepayDiscount;
 
   let actionLabel = "Place Order";
   if (selected === "cod") actionLabel = codOtpBusy ? (codOtpOpen ? "Verifying OTP..." : "Sending OTP...") : `Place Order (COD - ${fmt(payNow)})`;
