@@ -2303,6 +2303,23 @@ const RetentionLeads = () => {
                     )}
                   </Box>
                 )}
+                {lead.leadSource === "Transfer Lead" && (
+                  <Chip
+                    label="TL"
+                    size="small"
+                    sx={{
+                      position: "absolute",
+                      left: 0,
+                      bottom: 0,
+                      height: 18,
+                      fontWeight: 700,
+                      bgcolor: "#D32F2F",
+                      color: "#FFFFFF",
+                      borderRadius: "0 6px 0 6px",
+                      "& .MuiChip-label": { px: 0.75, fontSize: "0.6rem" },
+                    }}
+                  />
+                )}
               </ListItemButton>
             );
           })}
