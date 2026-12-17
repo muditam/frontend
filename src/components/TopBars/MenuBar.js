@@ -628,6 +628,9 @@ const MenuBar = ({ toggleDrawer }) => {
               {can("retentionOverviewCombined") && <SubItem to="/retention/overview-combined" label="Retention Overview Combined" />}
             </DropdownGroup>
           )}
+          {user && can("inactiveSalesSheet") && (
+            <NavItem to="/retention/inactive-sales" icon={<PersonIcon />} label="Inactive Sales Sheet" />
+          )}
 
           {/* Task Manager */}
           {user && can("taskManagerMenu") && (

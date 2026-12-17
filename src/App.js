@@ -467,6 +467,16 @@ function AppLayout() {
             }
           />
           <Route
+            path="/retention/inactive-sales"
+            element={
+              <PrivateRoute>
+                <PermissionRoute permissionKey="inactiveSalesSheet">
+                  <RetentionSales inactiveAgentsOnly />
+                </PermissionRoute>
+              </PrivateRoute>
+            }
+          />
+          <Route
             path="/retention/order-links"
             element={
               <PrivateRoute>
