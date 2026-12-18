@@ -550,6 +550,32 @@ function UnreadBadge({ count }) {
 }
 
 function mediaIdFromMsg(m) { return m?.media?.id || m?.mediaId || m?.templateMeta?.headerMedia?.id || ""; }
+function hasMessageMedia(m = {}) {
+  return [m?.media?.id, m?.media?.url, m?.mediaId, m?.mediaUrl,
+    m?.templateMeta?.headerMedia?.id, m?.templateMeta?.headerMedia?.url]
+    .some((value) => Boolean(String(value || "").trim()));
+}
+function messageBodyText(m = {}) {
+  return [m?.text, m?.caption].map((value) => String(value || "").trim()).find(Boolean) || "";
+}
+function messageBodyFallback(m = {}) {
+  const type = String(m?.type || "").trim().toLowerCase();
+  const labels = {
+    image: "Photo attachment unavailable",
+    sticker: "Sticker attachment unavailable",
+    video: "Video attachment unavailable",
+    audio: "Audio attachment unavailable",
+    voice: "Voice message unavailable",
+    document: "Document attachment unavailable",
+    location: "Location shared",
+    contacts: "Contact shared",
+    contact: "Contact shared",
+    interactive: "Interactive message",
+    reaction: "Reaction",
+    button: "Button response",
+  };
+  return labels[type] || (type && type !== "text" ? `Message (${type})` : "Message content unavailable");
+}
 function mediaUrlFromMsg(m) {
   const directUrl = m?.media?.url || m?.mediaUrl || m?.templateMeta?.headerMedia?.url || "";
   if (directUrl) return directUrl;
@@ -594,7 +620,7 @@ function replySenderLabel(reply = {}, customerLabel = "") {
   return "Message";
 }
 function replyPreviewText(source = {}) {
-  const text = String(source?.text || source?.caption || "").trim();
+  const text = messageBodyText(source);
   if (text) return text.length > 160 ? `${text.slice(0, 157)}...` : text;
   const type = String(source?.type || "").toLowerCase();
   if (type === "image") return "Photo";
@@ -823,11 +849,10 @@ function MessageMedia({ msg, isNearBottomRef, bottomRef, onPreview }) {
 }
 
 function TemplateBubble({ msg, onPreview }) {
-  const text = msg?.text || "";
+  const text = messageBodyText(msg);
   const tplName = msg?.templateMeta?.name || "";
   const buttons = extractTemplateButtons(msg);
-  const hasMedia = !!String(msg?.media?.id || "").trim() || !!String(msg?.media?.url || "").trim() ||
-    !!String(msg?.templateMeta?.headerMedia?.id || "").trim() || !!String(msg?.templateMeta?.headerMedia?.url || "").trim();
+  const hasMedia = hasMessageMedia(msg);
   return (
     <Box>
       {hasMedia && <MessageMedia msg={msg} isNearBottomRef={{ current: true }} bottomRef={{ current: null }} onPreview={onPreview} />}
@@ -4138,10 +4163,10 @@ export default function WhatsAppUI() {
                     const ts = new Date(msg.timestamp || msg.createdAt || 0).getTime();
                     const wasUnread = !isOutbound && cutoff && ts > cutoff;
                     const isTemplate = String(msg?.type || "").toLowerCase() === "template";
-                    const bubbleText = msg?.text || "";
+                    const bubbleText = messageBodyText(msg);
                     const bubbleLinkUrl = leadingMessageUrl(bubbleText);
-                    const hasMedia = !!String(msg?.media?.id || "").trim() || !!String(msg?.media?.url || "").trim() ||
-                      !!String(msg?.templateMeta?.headerMedia?.id || "").trim() || !!String(msg?.templateMeta?.headerMedia?.url || "").trim();
+                    const hasMedia = hasMessageMedia(msg);
+                    const bubbleFallback = messageBodyFallback(msg);
                     const searchKey = msgKey(msg);
                     const isSearchMatch = !!messageSearchTerm && currentMessageSearchKey === searchKey;
                     const isPinnedHighlight = pinnedHighlightKey === searchKey;
@@ -4287,6 +4312,14 @@ export default function WhatsAppUI() {
                                   </Typography>
                                 )}
                                 {hasMedia && <MessageMedia msg={msg} isNearBottomRef={isNearBottomRef} bottomRef={bottomRef} onPreview={setMediaPreview} />}
+                                {!bubbleText && !hasMedia && (
+                                  <Typography
+                                    component="p"
+                                    sx={{ m: 0, p: 0, fontSize: 14, lineHeight: 1.55, color: LIGHT.subtext, fontStyle: "italic" }}
+                                  >
+                                    {bubbleFallback}
+                                  </Typography>
+                                )}
                               </>
                             )}
                             <Box sx={{ display: "flex", justifyContent: "flex-end", alignItems: "center", mt: 0.25, gap: 0.25 }}>

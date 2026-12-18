@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import {
  Box,
  Typography,
@@ -102,8 +102,29 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
  const [saveFailed, setSaveFailed] = useState(false);
  const [uploadingIndex, setUploadingIndex] = useState(null);
  const [reportViewer, setReportViewer] = useState(null);
+ const [expandedNotes, setExpandedNotes] = useState({});
+ const [notesWithMore, setNotesWithMore] = useState({});
+ const noteInputRefs = useRef({});
  // Preserve AI-generated entries that arrived after this page loaded.
  const knownAutofillIds = useRef([]);
+
+ useLayoutEffect(() => {
+   const measured = {};
+   for (const followup of followups) {
+     const input = noteInputRefs.current[followup.key];
+     if (!input) continue;
+     const lineHeight = Number.parseFloat(window.getComputedStyle(input).lineHeight) || 24;
+     measured[followup.key] = String(followup.note || "").includes("\n") || input.scrollHeight > lineHeight + 2;
+   }
+   setNotesWithMore((current) => {
+     const currentKeys = Object.keys(current);
+     const measuredKeys = Object.keys(measured);
+     return currentKeys.length === measuredKeys.length &&
+       measuredKeys.every((key) => measured[key] === current[key])
+       ? current
+       : measured;
+   });
+ }, [followups]);
 
 
  const saveToDB = async (newFollowups) => {
@@ -565,19 +586,56 @@ const RetentionFollowUp = ({ contactNumber, leadId }) => {
 
              {/* Notes & remarks — ALWAYS GREEN OUTLINE */}
              <Grid item xs={12} sm={fup.hba1cTestDone === "Yes" ? 4.8 : 7.2}>
-               <TextField
-                 variant="outlined"
-                 label="Notes & remarks"
-                 placeholder=""
-                 multiline
-                 rows={2}
-                 fullWidth
-                 value={fup.note}
-                 onChange={(e) => handleChange(index, "note", e.target.value)}
-                 disabled={disabled}
-                 InputLabelProps={{ shrink: true }}
-                 sx={alwaysFocusedCapsuleSx}
-               />
+               <Box>
+                 <TextField
+                   variant="outlined"
+                   label="Notes & remarks"
+                   placeholder=""
+                   multiline
+                   minRows={expandedNotes[fup.key] ? 2 : 1}
+                   maxRows={expandedNotes[fup.key] ? undefined : 1}
+                   fullWidth
+                   value={fup.note}
+                   onChange={(e) => handleChange(index, "note", e.target.value)}
+                   inputRef={(node) => {
+                     if (node) noteInputRefs.current[fup.key] = node;
+                     else delete noteInputRefs.current[fup.key];
+                   }}
+                   disabled={disabled}
+                   InputLabelProps={{ shrink: true }}
+                   InputProps={{
+                     endAdornment: notesWithMore[fup.key] ? (
+                       <InputAdornment position="end" sx={{ alignSelf: "center", maxHeight: "none" }}>
+                         <Button
+                           size="small"
+                           aria-expanded={Boolean(expandedNotes[fup.key])}
+                           onClick={() => setExpandedNotes((current) => ({
+                             ...current,
+                             [fup.key]: !current[fup.key],
+                           }))}
+                           sx={{ px: 0.5, minWidth: 0, whiteSpace: "nowrap", textTransform: "none" }}
+                         >
+                           {expandedNotes[fup.key] ? "Read less" : "Read more"}
+                         </Button>
+                       </InputAdornment>
+                     ) : null,
+                   }}
+                   sx={{
+                     ...alwaysFocusedCapsuleSx,
+                     "& .MuiOutlinedInput-root.MuiInputBase-multiline": {
+                       height: "auto",
+                       minHeight: expandedNotes[fup.key] ? 76 : 64,
+                       alignItems: expandedNotes[fup.key] ? "flex-start" : "center",
+                       px: 2,
+                       py: expandedNotes[fup.key] ? 1.5 : 1,
+                     },
+                     "& .MuiInputBase-inputMultiline": {
+                       p: 0,
+                       lineHeight: 1.5,
+                     },
+                   }}
+                 />
+               </Box>
              </Grid>
            </Grid>
          </Paper>

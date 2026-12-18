@@ -224,14 +224,20 @@ const OrderDetailsPopup = ({
  }, [agentName]);
 
 
- // Fetch employee list once and filter client-side for smooth search
+ // Keep only active employees available for expert selection.
  useEffect(() => {
    const fetchEmployees = async () => {
      try {
        const response = await axios.get(
          "https://muditamleads-14f32a10d7f7.herokuapp.com/api/employees"
        );
-       setAllEmployees(Array.isArray(response.data) ? response.data : []);
+       setAllEmployees(
+         Array.isArray(response.data)
+           ? response.data.filter(
+               (employee) => String(employee?.status || "").trim().toLowerCase() === "active"
+             )
+           : []
+       );
      } catch (error) {
        console.error("Error fetching employees:", error);
      }
