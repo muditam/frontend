@@ -1,13 +1,16 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
  Box, Typography, Button, TextField, Table, TableHead,
  TableRow, TableCell, TableBody, Paper, Autocomplete,
  Dialog, DialogTitle, DialogContent, DialogActions, IconButton,
- Stack, CircularProgress, Tooltip
+ Stack, CircularProgress, Tooltip, TableContainer
 } from "@mui/material";
 import DeleteIcon from "@mui/icons-material/Delete";
 import {
  ArrowDownward,
+ Close,
+ ReceiptLongOutlined,
+ LocalOfferOutlined,
  GroupAdd,
  KeyboardArrowDown,
  KeyboardArrowUp,
@@ -16,10 +19,17 @@ import {
 import axios from "axios";
 import { clearCachedData, getCachedData } from "../utils/apiCache";
 import { getRemainingWorkingDays } from "../utils/workingDays";
+import { teamOrderTotals, formatTaggedAmount } from "../utils/teamOrderDetails";
 import TotalSalesDrilldown from "../pages/filtered/TotalSalesDrilldown";
 
 
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
+const currentOrderDetailsDates = () => {
+ const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+   timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+ }).formatToParts(new Date()).filter(part => part.type !== "literal").map(part => [part.type, part.value]));
+ return { from: `${parts.year}-${parts.month}-01`, to: `${parts.year}-${parts.month}-${parts.day}` };
+};
 const TEAM_PAGE_CACHE_TTL_MS = 60 * 1000;
 const TEAM_PAGE_EMPLOYEE_CACHE_TTL_MS = 5 * 60 * 1000;
 const api = axios.create({
@@ -199,6 +209,67 @@ const TeamPage = ({ managerId: managerIdProp }) => {
  const [expandedRows, setExpandedRows] = useState({});
  const [sortConfig, setSortConfig] = useState({ key: "", direction: "asc" });
  const [showDrilldown, setShowDrilldown] = useState(false);
+ const [orderDetailsOpen, setOrderDetailsOpen] = useState(false);
+ const [orderDetailsLoading, setOrderDetailsLoading] = useState(false);
+ const [orderDetailsError, setOrderDetailsError] = useState("");
+ const [orderDetails, setOrderDetails] = useState(null);
+ const orderDetailsRequestId = useRef(0);
+ const orderDetailsAbort = useRef(null);
+ const [orderDetailsDates, setOrderDetailsDates] = useState(currentOrderDetailsDates);
+ const [orderDetailsAgent, setOrderDetailsAgent] = useState("");
+ const orderDetailsRows = (orderDetails?.agents || []).filter(row =>
+   row.totalOrders > 0 && (!orderDetailsAgent || row.agentName === orderDetailsAgent)
+ );
+ const orderDetailsTotals = teamOrderTotals(orderDetailsRows);
+ const formatOrderCount = (value) => Number(value) > 0 ? fmt0(value) : "–";
+ const taggedOrderValue = (count, amount) => Number(count) > 0 ? (
+   <Box component="span" sx={{ display: "inline-flex", alignItems: "baseline", gap: 1, flexWrap: "wrap", justifyContent: "flex-end" }}>
+     <Box component="span" sx={{ fontWeight: 700 }}>{fmt0(count)}</Box>
+     <Box component="span" sx={{ color: "#64748b", fontWeight: 500 }}>({formatTaggedAmount(amount)})</Box>
+   </Box>
+ ) : "–";
+ useEffect(() => () => {
+   orderDetailsRequestId.current += 1;
+   orderDetailsAbort.current?.abort();
+ }, []);
+
+ const openOrderDetails = async (dates = orderDetailsDates) => {
+   if (!selectedLeaderId) return;
+   const requestId = ++orderDetailsRequestId.current;
+   orderDetailsAbort.current?.abort();
+   const controller = new AbortController();
+   orderDetailsAbort.current = controller;
+   setOrderDetailsDates(dates);
+   setOrderDetailsOpen(true);
+   setOrderDetailsLoading(true);
+   setOrderDetailsError("");
+   setOrderDetails(null);
+   try {
+     const { data } = await api.get("/api/team/order-details", {
+       params: { leaderId: selectedLeaderId, ...dates },
+       signal: controller.signal,
+       timeout: 25000,
+     });
+     if (requestId === orderDetailsRequestId.current) {
+       setOrderDetails(data);
+       setOrderDetailsAgent(current => data.agents?.some(row => row.agentName === current) ? current : "");
+     }
+   } catch (error) {
+     if (requestId === orderDetailsRequestId.current) {
+       setOrderDetailsError(
+         error?.response?.data?.message || "Could not load order details. Please retry."
+       );
+     }
+   } finally {
+     if (requestId === orderDetailsRequestId.current) setOrderDetailsLoading(false);
+   }
+ };
+
+ const closeOrderDetails = () => {
+   orderDetailsRequestId.current += 1;
+   orderDetailsAbort.current?.abort();
+   setOrderDetailsOpen(false);
+ };
 
 
  const fetchLeaderAndAgentLists = async () => {
@@ -693,6 +764,23 @@ const TeamPage = ({ managerId: managerIdProp }) => {
        <Stack direction="row" spacing={2}>
          <Button
            variant="outlined"
+           onClick={() => { setOrderDetailsAgent(""); openOrderDetails(currentOrderDetailsDates()); }}
+           disabled={!selectedLeaderId}
+           sx={{
+             bgcolor: "#fff",
+             borderColor: "#cbd5e1",
+             color: "#1e293b",
+             borderRadius: 3,
+             fontWeight: 700,
+             textTransform: "none",
+             px: 3,
+             "&:hover": { bgcolor: "#f8fafc", borderColor: "#94a3b8" },
+           }}
+         >
+           Order details
+         </Button>
+         <Button
+           variant="outlined"
            startIcon={<TrendingUp />}
            onClick={() => setShowDrilldown(true)}
            sx={{
@@ -731,6 +819,108 @@ const TeamPage = ({ managerId: managerIdProp }) => {
        </Stack>
      </Stack>
      )}
+
+     <Dialog
+       open={orderDetailsOpen}
+       onClose={closeOrderDetails}
+       fullWidth
+       maxWidth="md"
+       PaperProps={{ sx: { borderRadius: 3, m: { xs: 1, sm: 3 }, width: "100%" } }}
+       aria-labelledby="team-order-details-title"
+     >
+       <DialogTitle id="team-order-details-title" sx={{ display: "flex", alignItems: "center", gap: 1.5, fontWeight: 800, color: "#0f172a", py: 2 }}>
+         <ReceiptLongOutlined sx={{ color: "#2563eb" }} />
+         Order details
+         <IconButton aria-label="Close order details" onClick={closeOrderDetails} sx={{ ml: "auto" }}><Close /></IconButton>
+       </DialogTitle>
+       <DialogContent dividers sx={{ bgcolor: "#fff", p: { xs: 2, sm: 3 } }}>
+         <Box component="form" onSubmit={(event) => { event.preventDefault(); openOrderDetails(); }} sx={{ mb: 3, p: 2, bgcolor: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 2.5 }}>
+           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr", md: "1fr 1fr auto 1.3fr" }, gap: 1.5, alignItems: "center", "& .MuiOutlinedInput-root": { bgcolor: "#fff", borderRadius: 2 } }}>
+             <TextField type="date" label="From date" required size="small" value={orderDetailsDates.from}
+               disabled={orderDetailsLoading} InputLabelProps={{ shrink: true }}
+               onChange={(event) => setOrderDetailsDates(current => ({ ...current, from: event.target.value }))} />
+             <TextField type="date" label="To date" required size="small" value={orderDetailsDates.to}
+               disabled={orderDetailsLoading} InputLabelProps={{ shrink: true }}
+               inputProps={{ min: orderDetailsDates.from }}
+               onChange={(event) => setOrderDetailsDates(current => ({ ...current, to: event.target.value }))} />
+             <Button type="submit" variant="contained" disabled={orderDetailsLoading} sx={{ whiteSpace: "nowrap", height: 40, borderRadius: 2, boxShadow: "none", textTransform: "none", fontWeight: 700 }}>Apply filters</Button>
+             <TextField select label="Agent" size="small" value={orderDetails ? orderDetailsAgent : ""}
+               disabled={orderDetailsLoading || !orderDetails}
+               sx={{ minWidth: 180, flex: 1 }}
+               SelectProps={{ native: true }} InputLabelProps={{ shrink: true }}
+               onChange={(event) => setOrderDetailsAgent(event.target.value)}>
+               <option value="">All agents</option>
+               {(orderDetails?.agents || []).map(row => <option key={row.agentName} value={row.agentName}>{row.agentName}</option>)}
+             </TextField>
+           </Box>
+           <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>Dates use IST. Select up to 90 days.</Typography>
+         </Box>
+         {orderDetailsLoading ? (
+           <Stack alignItems="center" spacing={2} sx={{ py: 4 }}>
+             <CircularProgress size={28} />
+             <Typography color="text.secondary">Loading team order counts…</Typography>
+           </Stack>
+         ) : orderDetailsError ? (
+           <Stack spacing={2} sx={{ py: 2 }}>
+             <Typography color="error">{orderDetailsError}</Typography>
+             <Button onClick={() => openOrderDetails()} sx={{ alignSelf: "flex-start" }}>Retry</Button>
+           </Stack>
+         ) : orderDetails ? (
+           <Stack spacing={2} sx={{ py: 1 }}>
+             <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+               <Paper elevation={0} sx={{ p: 2.5, borderRadius: 2.5, flex: 1, minWidth: 0, bgcolor: "#eff6ff", border: "1px solid #dbeafe" }}>
+                 <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.5, color: "#1d4ed8" }}>
+                   <ReceiptLongOutlined fontSize="small" />
+                   <Typography variant="body2" fontWeight={700}>Placed via Lead Management</Typography>
+                 </Stack>
+                 <Typography variant="h4" sx={{ fontWeight: 800, color: "#1e3a8a", fontVariantNumeric: "tabular-nums" }}>{formatOrderCount(orderDetailsTotals.leadManagementOrders)}</Typography>
+               </Paper>
+               <Paper elevation={0} sx={{ p: 2.5, borderRadius: 2.5, flex: 1, minWidth: 0, bgcolor: "#f0fdf4", border: "1px solid #dcfce7" }}>
+                 <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.5, color: "#15803d" }}>
+                   <LocalOfferOutlined fontSize="small" />
+                   <Typography variant="body2" fontWeight={700}>Tagged orders</Typography>
+                 </Stack>
+                 <Stack direction="row" alignItems="baseline" useFlexGap flexWrap="wrap" spacing={1.5}>
+                   <Typography variant="h4" sx={{ fontWeight: 800, color: "#14532d", fontVariantNumeric: "tabular-nums" }}>{formatOrderCount(orderDetailsTotals.onlineSalesSheetOrders)}</Typography>
+                   {orderDetailsTotals.onlineSalesSheetOrders > 0 && <Typography sx={{ color: "#15803d", fontWeight: 600, fontSize: "1.1rem" }}>({formatTaggedAmount(orderDetailsTotals.onlineSalesSheetAmount)})</Typography>}
+                 </Stack>
+               </Paper>
+             </Stack>
+             <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2.5, borderColor: "#e2e8f0" }}>
+               <Table size="small" aria-label="Agent order details" sx={{ "& .MuiTableCell-root": { py: 1.5, px: 2, borderColor: "#f1f5f9", fontVariantNumeric: "tabular-nums" }, "& .MuiTableCell-head": { bgcolor: "#f8fafc", color: "#475569", fontWeight: 700 } }}>
+                 <TableHead><TableRow>
+                   <TableCell>Agent</TableCell>
+                   <TableCell align="right">Lead Management</TableCell>
+                   <TableCell align="right">Tagged orders</TableCell>
+                   <TableCell align="right">Total orders</TableCell>
+                 </TableRow></TableHead>
+                 <TableBody>
+                   {orderDetailsRows.map(row => <TableRow key={row.agentName} hover>
+                     <TableCell sx={{ fontWeight: 600, color: "#1e293b" }}>{row.agentName}</TableCell>
+                     <TableCell align="right">{formatOrderCount(row.leadManagementOrders)}</TableCell>
+                     <TableCell align="right">{taggedOrderValue(row.onlineSalesSheetOrders, row.onlineSalesSheetAmount)}</TableCell>
+                     <TableCell align="right" sx={{ fontWeight: 700 }}>{formatOrderCount(row.totalOrders)}</TableCell>
+                   </TableRow>)}
+                   {orderDetailsRows.length > 0 && <TableRow sx={{ bgcolor: "#f8fafc", "& .MuiTableCell-root": { fontWeight: 800 } }}>
+                     <TableCell>Total</TableCell>
+                     <TableCell align="right">{formatOrderCount(orderDetailsTotals.leadManagementOrders)}</TableCell>
+                     <TableCell align="right">{taggedOrderValue(orderDetailsTotals.onlineSalesSheetOrders, orderDetailsTotals.onlineSalesSheetAmount)}</TableCell>
+                     <TableCell align="right">{formatOrderCount(orderDetailsTotals.totalOrders)}</TableCell>
+                   </TableRow>}
+                   {!orderDetailsRows.length && <TableRow><TableCell colSpan={4} align="center" sx={{ py: "40px !important" }}>
+                     <Typography fontWeight={600} color="text.secondary">No orders found</Typography>
+                     <Typography variant="body2" color="text.secondary">Try another date range or select All agents.</Typography>
+                   </TableCell></TableRow>}
+                 </TableBody>
+               </Table>
+             </TableContainer>
+           </Stack>
+         ) : null}
+       </DialogContent>
+       <DialogActions>
+         <Button onClick={closeOrderDetails}>Close</Button>
+       </DialogActions>
+     </Dialog>
 
 
 
