@@ -29,6 +29,11 @@ import { clearCachedData, getCachedData } from "../../utils/apiCache";
  
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
 const SALES_MY_SALES_CACHE_TTL_MS = 60 * 1000;
+const SALES_ORDER_PRODUCTS = [
+  "KJF", "SDP", "VKR", "L-Fx", "S&S", "CPV", "HDP", "PF", "PGut", "Shilajit", "Kit", "Blood Test",
+  "Berberine Pro", "Core Essentials", "Nerve Fix", "Bone Dense", "Foot Cream", "Magnesium Oil Spray",
+  "Thyroid Defend Pro", "Snooze Well", "Liver Defend Pro",
+];
 
 const api = axios.create({
   baseURL: API_BASE,
@@ -128,20 +133,7 @@ const SalesMySales = () => {
     {
       key: "productsOrdered",
       label: "Products Ordered",
-      options: [
-        "KJF",
-        "SDP",
-        "VKR",
-        "L-Fx",
-        "S&S",
-        "CPV",
-        "HDP",
-        "PF",
-        "PGut",
-        "Shilajit",
-        "Kit",
-        "Blood Test",
-      ],
+      options: SALES_ORDER_PRODUCTS,
       multiple: true,
     },
   ];
@@ -601,20 +593,7 @@ const SalesMySales = () => {
                             onChange={(e) => handleInputChange(e, index, "productsOrdered")}
                             renderValue={(selected) => (selected || []).join(", ")}
                           >
-                            {[
-                              "KJF",
-                              "SDP",
-                              "VKR",
-                              "L-Fx",
-                              "S&S",
-                              "CPV",
-                              "HDP",
-                              "PF",
-                              "PGut",
-                              "Shilajit",
-                              "Kit",
-                              "Blood Test",
-                            ].map((product) => (
+                            {SALES_ORDER_PRODUCTS.map((product) => (
                               <MenuItem key={product} value={product}>
                                 <Checkbox checked={(sale.productsOrdered || []).includes(product)} />
                                 <ListItemText primary={product} />

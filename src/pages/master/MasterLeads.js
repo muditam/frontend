@@ -26,6 +26,12 @@ import { AddCircle, Delete, FileDownload, FilterList } from "@mui/icons-material
 import axios from "axios";
 import { clearCachedData, getCachedData } from "../../utils/apiCache";
 
+const MASTER_LEAD_PRODUCTS = [
+  "KJF", "SDP", "VKR", "L-Fx", "S&S", "CPV", "HDP", "PF", "PGut", "Shilajit", "Kit", "Blood Test",
+  "Berberine Pro", "Core Essentials", "Nerve Fix", "Bone Dense", "Foot Cream", "Magnesium Oil Spray",
+  "Thyroid Defend Pro", "Snooze Well", "Liver Defend Pro",
+];
+
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, ""); 
 
 const api = axios.create({
@@ -1225,20 +1231,7 @@ const LeadTable = () => {
                         }
                         renderValue={(selected) => selected.join(", ")}
                       >
-                        {[
-                          "KJF",
-                          "SDP",
-                          "VKR",
-                          "L-Fx",
-                          "S&S",
-                          "CPV",
-                          "HDP",
-                          "PF",
-                          "PGut",
-                          "Shilajit",
-                          "Kit",
-                          "Blood Test",
-                        ].map((option) => (
+                        {MASTER_LEAD_PRODUCTS.map((option) => (
                           <MenuItem key={option} value={option}>
                             <Checkbox
                               checked={lead.productPitched?.includes(option)}
@@ -1353,20 +1346,7 @@ const LeadTable = () => {
                         }
                         renderValue={(selected) => selected.join(", ")}
                       >
-                        {[
-                          "KJF",
-                          "SDP",
-                          "VKR",
-                          "L-Fx",
-                          "S&S",
-                          "CPV",
-                          "HDP",
-                          "PF",
-                          "PGut",
-                          "Shilajit",
-                          "Kit",
-                          "Blood Test",
-                        ].map((option) => (
+                        {MASTER_LEAD_PRODUCTS.map((option) => (
                           <MenuItem key={option} value={option}>
                             <Checkbox
                               checked={lead.productsOrdered?.includes(option)}
