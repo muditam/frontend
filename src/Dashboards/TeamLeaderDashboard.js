@@ -1,3 +1,4 @@
+import { isCustomerDeliveredStatus } from "../utils/shipmentDelivery";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import {
@@ -327,8 +328,7 @@ const SHIPMENT_CARD_DEFS = [
     color: "#16A34A",
     icon: <LocalShipping sx={{ fontSize: 20 }} />,
     match: (cat) =>
-      String(cat).toLowerCase().includes("delivered") &&
-      !String(cat).toLowerCase().includes("rto"),
+      isCustomerDeliveredStatus(cat),
   },
   {
     key: "in_transit",
