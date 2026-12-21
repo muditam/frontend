@@ -1,3 +1,4 @@
+import { isCustomerDeliveredStatus } from "../../utils/shipmentDelivery";
 import React, { useEffect, useMemo, useState, useCallback } from "react";
 import {
   Box,
@@ -60,7 +61,7 @@ const OPS_REMARK_OPTIONS = {
 // Helper for status chip colors
 const getStatusColor = (status) => {
   const s = status?.toLowerCase() || "";
-  if (s.includes("delivered")) return "success";
+  if (isCustomerDeliveredStatus(status)) return "success";
   if (s.includes("out for delivery")) return "info";
   if (s.includes("rto") || s.includes("fail")) return "error";
   if (s.includes("pick")) return "secondary";

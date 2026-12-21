@@ -1,3 +1,4 @@
+import { isCustomerDeliveredStatus } from "../utils/shipmentDelivery";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import * as XLSX from "xlsx";
@@ -140,7 +141,7 @@ function statusChipSx(status) {
   if (s.includes("ready") || s.includes("pickup")) {
     return { bgcolor: "#c7f6f8", color: "#0e7490" };
   }
-  if (s.includes("delivered")) {
+  if (isCustomerDeliveredStatus(status)) {
     return { bgcolor: "#dcfce7", color: "#15803d" };
   }
   if (s.includes("transit") || s.includes("ofd") || s.includes("out for")) {

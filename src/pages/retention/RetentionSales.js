@@ -1,3 +1,4 @@
+import { isCustomerDeliveredStatus } from "../../utils/shipmentDelivery";
 import React, { useState, useEffect, useRef } from "react";
 import {
   Box,
@@ -111,7 +112,7 @@ const shipmentColor = (status) => {
   if (value.includes("undelivered") || value.includes("failed") || value.includes("cancel")) return "error";
   if (value.includes("rto")) return "warning";
   if (value.includes("transit") || value.includes("out for") || value.includes("ofd")) return "info";
-  if (value.includes("delivered")) return "success";
+  if (isCustomerDeliveredStatus(status)) return "success";
   return "default";
 };
 
