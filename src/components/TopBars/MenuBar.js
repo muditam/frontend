@@ -597,6 +597,9 @@ const MenuBar = ({ toggleDrawer }) => {
           {user && can("onlineOrders") && (
             <NavItem to="/online-orders" icon={<ShoppingCartIcon />} label="Online Orders" />
           )}
+          {user && menubarPerms.refundDashboard === true && (
+            <NavItem to="/refunds" icon={<AssignmentReturnIcon />} label="Refund Dashboard" />
+          )}
 
           {user && can("futureOrders") && (
             <NavItem to="/future-orders" icon={<ShoppingCartIcon />} label="Future Orders" />
