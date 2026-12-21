@@ -34,6 +34,7 @@ import AcquisitionLost from "./Lostdata/AcquisitionLost";
 import RetentionLost from "./Lostdata/RetentionLost";
 import PrivateRoute from "./components/PrivateRoute";
 import PermissionRoute from "./components/PermissionRoute";
+import RefundDashboardPage from "./pages/RefundDashboardPage";
 import LeadManagement from './LeadConsultation/LeadManagement';
 import EscalationsWorkspace from './components/EscalationsWorkspace';
 import TeamPage from "./components/TeamPage";
@@ -457,6 +458,7 @@ function AppLayout() {
             }
           />
           <Route path="/health-expert" element={<PrivateRoute><PermissionRoute permissionKey="healthExpert"><HealthExpert /></PermissionRoute></PrivateRoute>} />
+          <Route path="/refunds" element={<PrivateRoute><PermissionRoute permissionKey="refundDashboard"><RefundDashboardPage /></PermissionRoute></PrivateRoute>} />
           <Route path="/health-expert-leads" element={<PrivateRoute><PermissionRoute permissionKey="healthExpertLeads"><HealthExpertLeads /></PermissionRoute></PrivateRoute>} />
           <Route
             path="/retention/sales"
