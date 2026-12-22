@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   Box,
   Stack,
@@ -34,6 +34,7 @@ import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
 
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
 const ACCENT = "#0aa59a";
+const TemplateReviewsPage = lazy(() => import("./TemplateReviewsPage"));
 
 function readJsonStorage(storage, key, fallback = null) {
   try {
@@ -460,6 +461,7 @@ export default function TemplatesPanel() {
   }
 
   useEffect(() => {
+    if (mode !== "list") return;
     fetchTemplates();
     const id = setInterval(() => {
       if (mode === "list") fetchTemplates({ silent: true });
@@ -483,10 +485,18 @@ export default function TemplatesPanel() {
     return <DescriptionIcon fontSize="small" />;
   }, [mediaType]);
 
+  if (mode === "reviews") {
+    return (
+      <Suspense fallback={<Box sx={{ p: 3 }}><CircularProgress size={24} aria-label="Loading template reviews" /></Box>}>
+        <TemplateReviewsPage onBack={backToList} />
+      </Suspense>
+    );
+  }
+
   if (mode === "list") {
     return (
       <Box sx={{ p: 2 }}>
-        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ gap: 2 }}>
+        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ gap: 2, flexWrap: "wrap" }}>
           <Box sx={{ width: 320, maxWidth: "100%" }}>
             <TextField
               fullWidth
@@ -505,7 +515,7 @@ export default function TemplatesPanel() {
             />
           </Box>
 
-          <Stack direction="row" alignItems="center" spacing={1}>
+          <Stack direction="row" alignItems="center" useFlexGap spacing={1} sx={{ flexWrap: "wrap" }}>
             <Chip
               label={inSync ? "In sync" : "Out of sync"}
               size="small"
@@ -533,6 +543,10 @@ export default function TemplatesPanel() {
               }}
             >
               {syncing ? "Syncing..." : "Sync from TrustSignal"}
+            </Button>
+
+            <Button variant="outlined" onClick={() => setMode("reviews")} sx={{ borderRadius: 2, px: 2 }}>
+              Review template
             </Button>
 
             <Button
