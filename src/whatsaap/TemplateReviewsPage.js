@@ -47,7 +47,7 @@ export default function TemplateReviewsPage({ onBack }) {
       </Stack>
       <Button disabled={loading || busy} onClick={() => setRefresh(x => x + 1)}>Refresh</Button>
     </Stack>
-    <Typography variant="body2" mb={2}>WABA 1864617791448512 · Automatic submission after eligibility checks · Two submissions maximum</Typography>
+    <Typography variant="body2" mb={2}>WABA 1864617791448512 · Existing and new templates · Two submissions maximum</Typography>
     {error && <Alert severity="error" sx={{ mb: 2 }}>{error}<Button onClick={() => setRefresh(x => x + 1)} disabled={busy}>Refresh</Button></Alert>}
     {data && !data.configured && <Alert severity="info" sx={{ mb: 2 }}>Monitoring is not enabled in deployment configuration. No drafts or templates are being created.</Alert>}
     {data && !data.submissionVerified && <Alert severity="warning" sx={{ mb: 2 }}>Submission is locked until the TrustSignal creation contract is verified. Reviews can still be prepared when monitoring is enabled.</Alert>}
@@ -57,7 +57,7 @@ export default function TemplateReviewsPage({ onBack }) {
         <MenuItem value="">All statuses</MenuItem>
         {['watching','needs_context','draft_queued','generating','review','submit_queued','submitting','submission_unknown','pending','cooldown','active','flagged','dismissed'].map(s => <MenuItem key={s} value={s}>{label(s)}</MenuItem>)}
       </TextField>
-      <Button disabled={!data?.configured || busy || loading} onClick={() => act('/monitor', { enabled: !data.control?.enabled })}>{data?.control?.enabled ? 'Pause monitoring' : data?.control ? 'Resume monitoring' : 'Start monitoring existing templates'}</Button>
+      <Button disabled={!data?.configured || busy || loading} onClick={() => act('/monitor', { enabled: !data.control?.enabled })}>{data?.control?.enabled ? 'Pause monitoring' : data?.control ? 'Resume monitoring' : 'Start monitoring templates'}</Button>
       {data?.control && <Typography variant="caption">{data.control.baselineDone ? 'Initial list captured' : 'Initial list capture pending'} · Last check: {data.control.lastPollAt ? new Date(data.control.lastPollAt).toLocaleString() : 'Not run yet'}</Typography>}
     </Stack>
     <Paper variant="outlined" sx={{ overflowX: 'auto' }}><Table size="small" aria-label="Template review queue">
