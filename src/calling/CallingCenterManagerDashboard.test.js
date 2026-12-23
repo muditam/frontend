@@ -124,10 +124,10 @@ test('agent table formats hours and shows first/last call times in IST, includin
   expect(screen.getByRole('columnheader', { name: 'First call' })).toBeTruthy();
   expect(screen.getByRole('columnheader', { name: 'Last call' })).toBeTruthy();
   for (const [i, expected] of ['59.0 min', '1hr', '1h20m', '2hr', '0.0 min'].entries()) {
-    const row = screen.getByText(`Duration Agent ${i}`).closest('tr');
+    const row = screen.getByRole('row', { name: new RegExp(`Duration Agent ${i} `) });
     expect(within(row).getByText(expected)).toBeTruthy();
   }
-  const getCells = i => within(screen.getByText(`Duration Agent ${i}`).closest('tr')).getAllByRole('cell');
+  const getCells = i => within(screen.getByRole('row', { name: new RegExp(`Duration Agent ${i} `) })).getAllByRole('cell');
   expect(getCells(0)[9].textContent).toMatch(/10:00 am/i);
   expect(getCells(0)[10].textContent).toMatch(/06:15 pm/i);
   expect(getCells(4)[9].textContent).toBe('—');
@@ -145,7 +145,7 @@ test('incoming call table shows zero picked calls and clears rows for an empty f
   ] } });
   render(<Dashboard />);
   const table = await screen.findByRole('table', { name: 'Top Incoming Call' });
-  const cells = within(within(table).getByText('9876543210').closest('tr')).getAllByRole('cell');
+  const cells = within(within(table).getByRole('row', { name: /9876543210/ })).getAllByRole('cell');
   expect(cells.map(cell => cell.textContent)).toEqual(['9876543210', '3', '0', '3']);
   api.get.mockResolvedValue({ data: { ...payload(), topIncomingCalls: [] } });
   fireEvent.change(screen.getByLabelText('Agent'), { target: { value: 'a' } });
