@@ -67,3 +67,54 @@ test('unverified provider cannot submit and differences render as text, not HTML
   render(<ChangedText original="Before" revised="<script>example</script>" />);
   expect(screen.getByText('<script>example</script>')).toBeTruthy();
 });
+
+test('standard pagination supports next, previous, page sizes and filter resets', async () => {
+  const next = 'abcdefabcdefabcdefabcdef';
+  axios.get.mockImplementation((url, config) => Promise.resolve({ data: {
+    ...data, next: config.params.before ? null : next,
+  } }));
+  render(<TemplateReviewsPage />);
+  await screen.findByRole('button', { name: 'View review' });
+  expect(axios.get.mock.calls.at(-1)[1].params).toEqual({ limit: 30 });
+  expect(screen.getByRole('button', { name: 'Go to previous page' }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Go to next page' }));
+  await screen.findByText('Page 2 · 1 template');
+  expect(axios.get.mock.calls.at(-1)[1].params).toEqual({ limit: 30, before: next });
+  expect(screen.getByRole('button', { name: 'Go to next page' }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Go to previous page' }));
+  await screen.findByText('Page 1 · 1 template');
+  expect(axios.get.mock.calls.at(-1)[1].params).toEqual({ limit: 30 });
+  fireEvent.click(screen.getByRole('button', { name: 'Go to next page' }));
+  await screen.findByText('Page 2 · 1 template');
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: /Rows per page/ }));
+  fireEvent.click(screen.getByRole('option', { name: '10' }));
+  await screen.findByText('Page 1 · 1 template');
+  expect(axios.get.mock.calls.at(-1)[1].params).toEqual({ limit: 10 });
+  fireEvent.click(screen.getByRole('button', { name: 'Go to next page' }));
+  await screen.findByText('Page 2 · 1 template');
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Review status' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Monitoring' }));
+  await screen.findByText('Page 1 · 1 template');
+  expect(axios.get.mock.calls.at(-1)[1].params).toEqual({ limit: 10, state: 'watching' });
+});
+
+test('changing filters ignores a delayed old response and errors clear stale rows', async () => {
+  let resolveOld;
+  axios.get.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }));
+  render(<TemplateReviewsPage />);
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Review status' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Monitoring' }));
+  await screen.findByText('order_update');
+  expect(axios.get.mock.calls[0][1].signal.aborted).toBe(true);
+  await act(async () => resolveOld({ data: { ...data, items: [{ ...item, original: { ...item.original, name: 'stale_filter' } }] } }));
+  expect(screen.queryByText('stale_filter')).toBeNull();
+  axios.get.mockRejectedValueOnce(new Error('offline'));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  await screen.findByText('Reviews could not be loaded. Please retry.');
+  expect(screen.queryByText('order_update')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Go to next page' }).disabled).toBe(true);
+  axios.get.mockResolvedValueOnce({ data: { ...data, items: [], next: null } });
+  fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Refresh' }));
+  await screen.findByText('No templates match this view.');
+  expect(screen.getByText('Page 1 · 0 templates')).toBeTruthy();
+});
