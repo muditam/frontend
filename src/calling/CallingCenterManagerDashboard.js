@@ -54,9 +54,28 @@ function formatTalkTime(value) {
 }
 
 function formatMinutesFromSeconds(value) {
-  const minutes = Number(value || 0) / 60;
-  if (!Number.isFinite(minutes)) return "0 min";
-  return `${minutes.toFixed(1)} min`;
+  const seconds = Number(value || 0);
+  if (!Number.isFinite(seconds) || seconds < 0) return "0 min";
+  const minutes = Math.round(seconds / 6) / 10;
+  if (minutes < 60) return `${minutes.toFixed(1)} min`;
+  const wholeMinutes = Math.floor(minutes);
+  const hours = Math.floor(wholeMinutes / 60);
+  const remainder = wholeMinutes % 60;
+  return remainder ? `${hours}h${remainder}m` : `${hours}hr`;
+}
+
+const callTimeFormat = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true,
+});
+const callDateTimeFormat = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric',
+  hour: '2-digit', minute: '2-digit', hour12: true,
+});
+function formatCallTime(value, includeDate) {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '—';
+  return (includeDate ? callDateTimeFormat : callTimeFormat).format(date);
 }
 
 export default function CallingCenterManagerDashboard() {
@@ -80,6 +99,7 @@ export default function CallingCenterManagerDashboard() {
     siteBreakdown: [],
     topRepeatDestinations: [],
     topRepeatSources: [],
+    topIncomingCalls: [],
     perAgent: [],
   };
   const [data, setData] = useState({
@@ -316,12 +336,15 @@ export default function CallingCenterManagerDashboard() {
           </div>
           <div className={loading ? "cc-loading-block" : ""}>
           <table className="cc-table">
-            <thead><tr><th>Agent</th><th>Calls</th><th>Answered</th><th>Missed</th><th>In</th><th>Out</th><th>Avg Dur</th><th>Answer %</th><th>Duration</th></tr></thead>
+            <thead><tr><th>Agent</th><th>Calls</th><th>Answered</th><th>Missed</th><th>In</th><th>Out</th><th>Avg Dur</th><th>Answer %</th><th>Duration</th><th title="First call start in the selected range (IST)">First call</th><th title="Last call start in the selected range (IST)">Last call</th></tr></thead>
             <tbody>
               {(data.perAgent || []).map((a) => (
-                <tr key={a.agentId}><td>{a.agentName || a.agentId}</td><td>{a.calls}</td><td>{a.answered}</td><td>{a.missed}</td><td>{a.incoming || 0}</td><td>{a.outgoing || 0}</td><td>{a.avgDuration || 0}s</td><td>{Number(a.answerRate || 0).toFixed(2)}%</td><td>{formatMinutesFromSeconds(a.duration)}</td></tr>
+                <tr key={a.agentId}><td>{a.agentName || a.agentId}</td><td>{a.calls}</td><td>{a.answered}</td><td>{a.missed}</td><td>{a.incoming || 0}</td><td>{a.outgoing || 0}</td><td>{a.avgDuration || 0}s</td><td>{Number(a.answerRate || 0).toFixed(2)}%</td><td>{formatMinutesFromSeconds(a.duration)}</td>
+                  <td title={`${formatCallTime(a.firstCallAt, true)} (IST)`}>{formatCallTime(a.firstCallAt, !['today', 'yesterday'].includes(preset))}</td>
+                  <td title={`${formatCallTime(a.lastCallAt, true)} (IST)`}>{formatCallTime(a.lastCallAt, !['today', 'yesterday'].includes(preset))}</td>
+                </tr>
               ))}
-              {!loading && !(data.perAgent || []).length && <tr><td colSpan={9}>No calls found for the selected filters.</td></tr>}
+              {!loading && !(data.perAgent || []).length && <tr><td colSpan={11}>No calls found for the selected filters.</td></tr>}
             </tbody>
           </table>
           </div>
@@ -369,12 +392,28 @@ export default function CallingCenterManagerDashboard() {
                 </table>
               </div>
             </div>
+          </div>
+          <div className={`cc-call-summary-grid ${loading ? "cc-loading-block" : ""}`} style={{ marginTop: 14 }}>
             <div className="cc-card cc-inner-card">
               <div className="cc-head"><strong>Top Repeat Destinations</strong></div>
               <div className="cc-body">
                 <table className="cc-table">
                   <thead><tr><th>Phone</th><th>Calls</th></tr></thead>
                   <tbody>{(data.topRepeatDestinations || []).map((r) => <tr key={r.phone}><td>{r.phone}</td><td>{r.count}</td></tr>)}{!loading && !(data.topRepeatDestinations || []).length && <tr><td colSpan={2}>No calls found.</td></tr>}</tbody>
+                </table>
+              </div>
+            </div>
+            <div className="cc-card cc-inner-card">
+              <div className="cc-head"><strong id="top-incoming-call-heading">Top Incoming Call</strong></div>
+              <div className="cc-body">
+                <table className="cc-table" aria-labelledby="top-incoming-call-heading">
+                  <thead><tr><th>Phone</th><th>Calls</th><th>Picked</th><th>Missed</th></tr></thead>
+                  <tbody>
+                    {(data.topIncomingCalls || []).map((row) => (
+                      <tr key={row.phone}><td>{row.phone}</td><td>{row.calls}</td><td>{row.picked ?? 0}</td><td>{row.missed ?? 0}</td></tr>
+                    ))}
+                    {!loading && !(data.topIncomingCalls || []).length && <tr><td colSpan={4}>No incoming calls found for the selected filters.</td></tr>}
+                  </tbody>
                 </table>
               </div>
             </div>

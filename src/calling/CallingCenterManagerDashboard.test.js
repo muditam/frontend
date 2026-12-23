@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import axios from 'axios';
 import Dashboard from './CallingCenterManagerDashboard';
 jest.mock('axios', () => ({ create: jest.fn(() => ({ get: jest.fn(), post: jest.fn() })) }));
@@ -109,4 +109,47 @@ test('keeps simplified cards and derives minutes and hours from talk duration', 
   for (const label of ['Avg Wait Time', 'Voicemail Y/N', 'Recorded Y/N']) {
     expect(screen.queryByText(label)).toBeNull();
   }
+});
+
+test('agent table formats hours and shows first/last call times in IST, including dates for multi-day ranges', async () => {
+  const perAgent = [59, 60, 80, 120, 0].map((minutes, i) => ({
+    agentId: String(i), agentName: `Duration Agent ${i}`, duration: minutes * 60,
+    calls: minutes ? 2 : 0, answered: 0, missed: minutes ? 2 : 0,
+    firstCallAt: minutes ? '2026-12-22T04:30:00.000Z' : null,
+    lastCallAt: minutes ? '2026-12-23T12:45:00.000Z' : null,
+  }));
+  api.get.mockResolvedValue({ data: { ...payload(), perAgent } });
+  render(<Dashboard />);
+  await screen.findByText('Duration Agent 0');
+  expect(screen.getByRole('columnheader', { name: 'First call' })).toBeTruthy();
+  expect(screen.getByRole('columnheader', { name: 'Last call' })).toBeTruthy();
+  for (const [i, expected] of ['59.0 min', '1hr', '1h20m', '2hr', '0.0 min'].entries()) {
+    const row = screen.getByText(`Duration Agent ${i}`).closest('tr');
+    expect(within(row).getByText(expected)).toBeTruthy();
+  }
+  const getCells = i => within(screen.getByText(`Duration Agent ${i}`).closest('tr')).getAllByRole('cell');
+  expect(getCells(0)[9].textContent).toMatch(/10:00 am/i);
+  expect(getCells(0)[10].textContent).toMatch(/06:15 pm/i);
+  expect(getCells(4)[9].textContent).toBe('—');
+  expect(getCells(4)[10].textContent).toBe('—');
+  fireEvent.change(screen.getByLabelText('Date range preset'), { target: { value: 'this_month' } });
+  await screen.findByText('Duration Agent 0');
+  expect(getCells(0)[9].textContent).toContain('22 Dec 2026');
+  expect(getCells(0)[10].textContent).toContain('23 Dec 2026');
+});
+
+test('incoming call table shows zero picked calls and clears rows for an empty filtered result', async () => {
+  api.get.mockResolvedValue({ data: { ...payload(), topIncomingCalls: [
+    { phone: '9876543210', calls: 3, picked: 0, missed: 3 },
+    { phone: '9876543211', calls: 2, picked: 2, missed: 0 },
+  ] } });
+  render(<Dashboard />);
+  const table = await screen.findByRole('table', { name: 'Top Incoming Call' });
+  const cells = within(within(table).getByText('9876543210').closest('tr')).getAllByRole('cell');
+  expect(cells.map(cell => cell.textContent)).toEqual(['9876543210', '3', '0', '3']);
+  api.get.mockResolvedValue({ data: { ...payload(), topIncomingCalls: [] } });
+  fireEvent.change(screen.getByLabelText('Agent'), { target: { value: 'a' } });
+  await screen.findByText('No incoming calls found for the selected filters.');
+  expect(screen.queryByText('9876543210')).toBeNull();
+  expect(screen.queryByText('9876543211')).toBeNull();
 });
