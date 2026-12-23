@@ -40,7 +40,7 @@ const buttonSx = { textTransform: 'none', fontWeight: 600, borderRadius: 2, boxS
 function StatusChip({ state }) {
   return <Chip size="small" label={label(state)} sx={{ ...TONES[STATES[state]?.[1] || 'neutral'], fontWeight: 600, fontSize: 11.5, borderRadius: 1.5 }} />;
 }
-const body = item => item?.original?.components?.find(c => c.type === 'BODY')?.text || '';
+const body = item => (item?.source || item?.original)?.components?.find(c => c.type === 'BODY')?.text || '';
 export function ChangedText({ original = '', revised = '' }) {
   let start = 0, end = 0;
   while (start < Math.min(original.length, revised.length) && original[start] === revised[start]) start++;
@@ -205,10 +205,11 @@ export default function TemplateReviewsPage({ onBack }) {
       <DialogContent dividers sx={{ bgcolor: '#f8fafc', p: { xs: 2, sm: 3 } }}>
         {error && <Alert severity="error" sx={{ mb: 2, borderRadius: 2 }}>{error}</Alert>}
         {selected?.reason && <Alert severity={selected.state === 'flagged' ? 'warning' : 'info'} sx={{ mb: 2, borderRadius: 2 }}>{selected.reason}</Alert>}
+        {selected?.providerIssue && <Alert severity="warning" sx={{ mb: 2, borderRadius: 2 }}>{selected.providerIssue}</Alert>}
         {selected && <>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2, alignItems: 'stretch' }}>
             <Paper variant="outlined" sx={{ borderColor: BORDER, borderRadius: 2.5, overflow: 'hidden', minWidth: 0 }}>
-              <Stack direction="row" alignItems="center" gap={1} sx={{ px: 2.5, py: 1.5, borderBottom: `1px solid ${BORDER}`, bgcolor: '#f1f5f9' }}><DescriptionOutlined sx={{ color: '#738499', fontSize: 18 }} /><Typography variant="subtitle2">Original body</Typography></Stack>
+              <Stack direction="row" alignItems="center" gap={1} sx={{ px: 2.5, py: 1.5, borderBottom: `1px solid ${BORDER}`, bgcolor: '#f1f5f9' }}><DescriptionOutlined sx={{ color: '#738499', fontSize: 18 }} /><Typography variant="subtitle2">Current source body</Typography></Stack>
               <Typography variant="body2" sx={{ p: 2.5, minHeight: 140, lineHeight: 1.85, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: '#34465c' }}>{body(selected) || 'No body content available.'}</Typography>
             </Paper>
             <Paper variant="outlined" sx={{ borderColor: '#c6e6db', borderRadius: 2.5, overflow: 'hidden', minWidth: 0 }}>
@@ -236,12 +237,12 @@ export default function TemplateReviewsPage({ onBack }) {
           </Paper>)}
           {selected.state === 'flagged' && <Alert severity="warning" sx={{ mt: 2, borderRadius: 2 }}>Review this use case in WhatsApp Manager → Business Support → Template Category Updates. There are no further automatic submissions.</Alert>}
           <Box component="details" sx={{ mt: 2, borderTop: `1px solid ${BORDER}`, pt: 1.5, color: '#64748b', '& summary': { cursor: 'pointer', fontSize: 12, fontWeight: 600, py: 0.5 } }}>
-            <summary>All original components</summary><Box component="pre" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 12 }}>{JSON.stringify(selected.original.components, null, 2)}</Box>
+            <summary>Current source components</summary><Box component="pre" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 12 }}>{JSON.stringify((selected.source || selected.original).components, null, 2)}</Box>
           </Box>
         </>}
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 2, justifyContent: 'space-between' }}>
-        <Box>{selected && ['needs_context', 'review', 'flagged', 'cooldown'].includes(selected.state) && <Button color="inherit" disabled={!ready || busy} onClick={() => act(`/${selected._id}/dismiss`, { version: selected.version })}>Dismiss</Button>}</Box>
+        <Box>{selected && ['needs_context', 'draft_queued', 'review', 'submit_queued', 'flagged', 'cooldown'].includes(selected.state) && <Button color="inherit" disabled={!data?.configured || busy} onClick={() => act(`/${selected._id}/dismiss`, { version: selected.version })}>Dismiss</Button>}</Box>
         <Button variant="outlined" sx={{ borderColor: BORDER, color: '#33465c' }} disabled={busy} onClick={() => setSelected(null)}>Close</Button>
       </DialogActions>
     </Dialog>

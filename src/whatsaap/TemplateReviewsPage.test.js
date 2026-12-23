@@ -118,3 +118,29 @@ test('changing filters ignores a delayed old response and errors clear stale row
   await screen.findByText('No templates match this view.');
   expect(screen.getByText('Page 1 · 0 templates')).toBeTruthy();
 });
+
+test.each(['needs_context', 'draft_queued', 'submit_queued', 'cooldown'])('can dismiss %s while paused without resuming automation', async state => {
+  axios.get.mockResolvedValue({ data: { ...data, control: { enabled: false, baselineDone: true }, items: [{ ...item, state }] } });
+  const view = render(<TemplateReviewsPage />);
+  fireEvent.click(await screen.findByRole('button', { name: 'View review' }));
+  const dismiss = within(screen.getByRole('dialog')).getByRole('button', { name: 'Dismiss' });
+  expect(dismiss.disabled).toBe(false);
+  fireEvent.click(dismiss);
+  await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+  expect(axios.post.mock.calls[0][0]).toContain(`/${item._id}/dismiss`);
+  expect(axios.post.mock.calls[0][1]).toEqual({ version: item.version });
+  expect(axios.post.mock.calls.some(([url]) => url.endsWith('/monitor'))).toBe(false);
+  view.unmount();
+});
+
+test('review displays latest source content and the incomplete-provider warning', async () => {
+  axios.get.mockResolvedValue({ data: { ...data, items: [{ ...item,
+    source: { ...item.original, components: [{ type: 'BODY', text: 'Updated provider body {{1}}.' }] },
+    providerIssue: 'Provider content is incomplete. Automatic work waits for a complete template.',
+  }] } });
+  render(<TemplateReviewsPage />);
+  fireEvent.click(await screen.findByRole('button', { name: 'View review' }));
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByText('Updated provider body {{1}}.')).toBeTruthy();
+  expect(dialog.getByText(/Provider content is incomplete/)).toBeTruthy();
+});
