@@ -103,6 +103,12 @@
   gap: 12px;
 }
 
+.cc-call-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
 .cc-inner-card {
   border-radius: 14px;
 }
@@ -255,5 +261,6 @@
   .cc-grid { grid-template-columns: 1fr; }
   .cc-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cc-analytics-grid { grid-template-columns: 1fr; }
+  .cc-call-summary-grid { grid-template-columns: 1fr; }
   .cc-iframe { min-height: 420px; }
 }
