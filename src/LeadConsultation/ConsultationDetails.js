@@ -43,6 +43,7 @@ import PhoneInTalkIcon from "@mui/icons-material/PhoneInTalk";
 import WhatsAppChatDialog from "../pages/retention/WhatsAppChatDialog";
 import { openZoomPhoneDialer } from "../utils/zoomPhoneDialer";
 import PatientAnalysisPanel from "./PatientAnalysisPanel";
+import CustomerReachoutControls from './CustomerReachoutControls';
 
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
 
@@ -416,7 +417,7 @@ const ConsultationDetails = ({ customerId, reloadTrigger, onReload }) => {
   }
 
   return (
-    <Box sx={{ p: 2 }}>
+    <Box sx={{ p: "5px" }}>
       <Dialog
         open={editOpen}
         onClose={() => setEditOpen(false)}
@@ -674,6 +675,8 @@ const ConsultationDetails = ({ customerId, reloadTrigger, onReload }) => {
         sx={{
           mb: 2,
           display: "flex",
+          flexWrap: "wrap",
+          rowGap: 1,
           alignItems: "center",
           justifyContent: "space-between",
         }}
@@ -734,6 +737,7 @@ const ConsultationDetails = ({ customerId, reloadTrigger, onReload }) => {
           </Stepper>
         )}
 
+        {customerId && <CustomerReachoutControls key={customerId} customerId={customerId} />}
         <FormControl size="small" sx={{ minWidth: 200, ml: 2 }}>
           <InputLabel>Lead Status</InputLabel>
           <Select

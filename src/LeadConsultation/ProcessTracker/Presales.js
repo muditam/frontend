@@ -12,10 +12,13 @@ import {
   Tooltip,
   FormControlLabel,
   Checkbox,
+  IconButton,
 } from "@mui/material";
 import axios from "axios";
 import useLiveCallForm from './useLiveCallForm';
 import CallAutofillStatus from './CallAutofillStatus';
+import StickyNote2Icon from '@mui/icons-material/StickyNote2';
+import CustomerExpertNotes from '../CustomerExpertNotes';
 
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
 
@@ -24,10 +27,10 @@ const api = axios.create({
   withCredentials: true,
 });
 
-// Fixed cell width style for form fields
-const cellStyle = { minWidth: "220px", maxWidth: "220px" };
+const cellStyle = { minWidth: 0 };
 
 const Presales = ({ customerId, parentLeadStatus }) => {
+  const [notesOpen, setNotesOpen] = useState(false);
   const [formData, setFormData] = useState({
     leadStatus: "New Lead",
     hba1c: "",
@@ -284,23 +287,36 @@ const Presales = ({ customerId, parentLeadStatus }) => {
     parentLeadStatus === "CONS Scheduled" || formData.leadStatus === "CONS Done";
 
   return (
-    <Box sx={{ display: "flex", height: "100%" }}>
-      <Box sx={{ width: "80%", p: 2 }}>
+    <Box sx={{
+      display: "flex", flexDirection: "column", minHeight: "100%", minWidth: 0,
+      "@media (min-width: 821px)": { flexDirection: "row" },
+      "@media (min-width: 821px) and (max-width: 1199px)": {
+        "& .MuiInputBase-root, & .MuiInputLabel-root": { fontSize: "0.75rem" },
+        "& .MuiTypography-body2, & .MuiTypography-subtitle2": { fontSize: "0.75rem" },
+        "& .MuiTypography-caption": { fontSize: "0.65rem" },
+        "& .MuiButton-root": { fontSize: "0.68rem", minWidth: 0, px: 0.75 },
+        "& .MuiButton-startIcon": { mr: 0.5, ml: 0 },
+        "& .MuiSelect-select": { pl: 1, pr: "24px !important" },
+        "& .MuiOutlinedInput-input": { px: 1 },
+        "& .MuiInputBase-multiline .MuiInputBase-input": { px: 0 },
+      },
+    }}>
+      <Box sx={{
+        width: "100%", boxSizing: "border-box", minWidth: 0, p: 2,
+        "@media (min-width: 821px)": { width: notesOpen ? "70%" : "80%" },
+        "@media (min-width: 821px) and (max-width: 1199px)": { p: 1 },
+      }}>
         <CallAutofillStatus provenance={callForm.provenance} saveError={callForm.saveError} onConfirm={field => callForm.save({ [field.field.split('.')[1]]: field.value }).catch(() => {})} />
+        <Box sx={{ display: "flex", justifyContent: "flex-end", mb: 1 }}>
+          <Tooltip title={notesOpen ? "Close expert notes" : "Expert notes"}>
+            <IconButton aria-label="Expert notes" aria-expanded={notesOpen} aria-controls="customer-expert-notes-content" onClick={() => setNotesOpen(value => !value)} sx={{ width: 34, height: 34, border: "1px solid #d1ddeb", borderRadius: 2, color: notesOpen ? "#1565c0" : "#526783", bgcolor: notesOpen ? "#eff6ff" : "#fff" }}>
+              <StickyNote2Icon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        </Box>
         <form>
           <Grid container spacing={2}>
-            <Grid item xs={6} sx={cellStyle}>
-              <TextField
-                name="doctorCons"
-                label="Doctor Consultation By"
-                size="small"
-                fullWidth
-                value={formData.doctorCons}
-                onChange={handleChange}
-              />
-            </Grid>
-
-            <Grid item xs={3} sx={cellStyle}>
+            <Grid item xs={12} sm={4} sx={cellStyle}>
               <TextField
                 name="hba1c"
                 label="HbA1c (%)"
@@ -311,7 +327,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
                 onChange={handleChange}
               />
             </Grid>
-            <Grid item xs={3} sx={cellStyle}>
+            <Grid item xs={12} sm={4} sx={cellStyle}>
               <FormControl fullWidth size="small">
                 <InputLabel>Last Test Done</InputLabel>
                 <Select
@@ -339,7 +355,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
                 </Select>
               </FormControl>
             </Grid>
-            <Grid item xs={3} sx={cellStyle}>
+            <Grid item xs={12} sm={4} sx={cellStyle}>
               <TextField
                 name="fastingSugar"
                 label="Fasting Sugar Levels"
@@ -350,7 +366,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
                 onChange={handleChange}
               />
             </Grid>
-            <Grid item xs={3} sx={cellStyle}>
+            <Grid item xs={12} sm={4} sx={cellStyle}>
               <TextField
                 name="ppSugar"
                 label="PP Sugar Levels"
@@ -362,7 +378,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
               />
             </Grid>
 
-            <Grid item xs={3} sx={cellStyle}>
+            <Grid item xs={12} sm={4} sx={cellStyle}>
               <FormControl fullWidth size="small">
                 <InputLabel>Duration of Diabetes</InputLabel>
                 <Select
@@ -381,7 +397,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
                 </Select>
               </FormControl>
             </Grid>
-            <Grid item xs={3} sx={cellStyle}>
+            <Grid item xs={12} sm={4} sx={cellStyle}>
               <FormControl fullWidth size="small">
                 <InputLabel>Gender</InputLabel>
                 <Select
@@ -396,7 +412,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
                 </Select>
               </FormControl>
             </Grid>
-            <Grid item xs={3} sx={cellStyle}>
+            <Grid item xs={12} sm={4} sx={cellStyle}>
               <FormControl fullWidth size="small">
                 <InputLabel>Diet Type</InputLabel>
                 <Select
@@ -412,7 +428,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
                 </Select>
               </FormControl>
             </Grid>
-            <Grid item xs={3} sx={cellStyle}>
+            <Grid item xs={12} sm={4} sx={cellStyle}>
               <TextField
                 name="weight"
                 label="Weight (kg)"
@@ -424,7 +440,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
               />
             </Grid>
 
-            <Grid item xs={3} sx={cellStyle}>
+            <Grid item xs={12} sm={4} sx={cellStyle}>
               <FormControl fullWidth size="small">
                 <InputLabel>Sitting Time</InputLabel>
                 <Select
@@ -445,7 +461,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
                 </Select>
               </FormControl>
             </Grid>
-            <Grid item xs={3} sx={cellStyle}>
+            <Grid item xs={12} sm={4} sx={cellStyle}>
               <FormControl fullWidth size="small">
                 <InputLabel>Exercise Routine</InputLabel>
                 <Select
@@ -463,7 +479,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
                 </Select>
               </FormControl>
             </Grid>
-            <Grid item xs={3} sx={cellStyle}>
+            <Grid item xs={12} sm={4} sx={cellStyle}>
               <FormControl fullWidth size="small">
                 <InputLabel>Outside Meals</InputLabel>
                 <Select
@@ -481,7 +497,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
                 </Select>
               </FormControl>
             </Grid>
-            <Grid item xs={3} sx={cellStyle}>
+            <Grid item xs={12} sm={4} sx={cellStyle}>
               <FormControl fullWidth size="small">
                 <InputLabel>Time of Sleep</InputLabel>
                 <Select
@@ -504,9 +520,9 @@ const Presales = ({ customerId, parentLeadStatus }) => {
               </FormControl>
             </Grid>
 
-            <Grid item xs={6}>
+            <Grid item xs={12} sm={8} sx={cellStyle}>
               <TextField
-                label="Notes"
+                label="Notes and Address"
                 name="notes"
                 value={formData.notes}
                 onChange={handleChange}
@@ -517,7 +533,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
               />
             </Grid>
 
-            <Grid item xs={6} sx={cellStyle}>
+            <Grid item xs={12} sm={4} sx={cellStyle}>
               <Button
                 variant="outlined"
                 size="small"
@@ -555,10 +571,24 @@ const Presales = ({ customerId, parentLeadStatus }) => {
         </form>
       </Box>
 
+      <Box sx={{
+        width: "100%", minWidth: 0, boxSizing: "border-box",
+        "@media (min-width: 821px)": { width: notesOpen ? "30%" : "20%" },
+      }}>
+        <CustomerExpertNotes customerId={customerId} open={notesOpen} onClose={() => setNotesOpen(false)} />
       <Box
         sx={{
-          width: "20%",
+          width: "100%",
+          boxSizing: "border-box",
+          minWidth: 0,
           p: 2,
+          "@media (min-width: 821px) and (max-width: 1199px)": {
+            p: 1,
+            "& .MuiTypography-h6": { fontSize: "0.75rem" },
+            "& .MuiFormControlLabel-label": { fontSize: "0.65rem" },
+            "& .MuiCheckbox-root": { p: "4px" },
+            "& .MuiCheckbox-root .MuiSvgIcon-root": { fontSize: 18 },
+          },
           bgcolor: "#e0e0e0",
           borderLeft: "1px solid #ccc",
         }}
@@ -595,6 +625,7 @@ const Presales = ({ customerId, parentLeadStatus }) => {
             />
           </Tooltip>
         ))}
+      </Box>
       </Box>
     </Box>
   );

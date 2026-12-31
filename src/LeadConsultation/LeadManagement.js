@@ -42,7 +42,7 @@ const LeadManagement = () => {
 
   return (
     <div style={{ display: "flex", height: "90vh" }}>
-      <div style={{ width: "20%", background: "#f4f4f4", padding: "20px" }}>
+      <div style={{ width: "20%", minWidth: 0, boxSizing: "border-box", background: "#f4f4f4", padding: 0 }}>
         <LeadList
           employees={employees}
           setLocation={setLocation}
