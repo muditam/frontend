@@ -18,8 +18,10 @@ import {
   Grid,
   Autocomplete,
   FormControlLabel,
+  Alert,
 } from "@mui/material";
-import { Search as SearchIcon, FilterList, Sort } from "@mui/icons-material";
+import FormatColorFillIcon from '@mui/icons-material/FormatColorFill';
+import { FilterList, Sort } from "@mui/icons-material";
 import PersonAddIcon from "@mui/icons-material/PersonAdd";
 import FolderOpenIcon from "@mui/icons-material/FolderOpen";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
@@ -29,13 +31,17 @@ import Checkbox from "@mui/material/Checkbox";
 import DownloadIcon from "@mui/icons-material/Download";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import { CircularProgress } from "@mui/material";
-import JumpIcon from "@mui/icons-material/KeyboardDoubleArrowDown";
-import Popover from "@mui/material/Popover";
 import { Badge } from "@mui/material";
 import axios from "axios";
 import { isManagerRole } from "../utils/managerRoles";
 
 const API_BASE = (process.env.REACT_APP_API_BASE_URL || "").replace(/\/+$/, "");
+const LEAD_COLORS = [
+  { label: 'Good', color: '#ffdbbb' },
+  { label: 'Very Good', color: '#baddff' },
+  { label: 'Excellent', color: '#bafff5' },
+  { label: 'No Color', color: '' },
+];
 
 const api = axios.create({
   baseURL: API_BASE,
@@ -121,6 +127,11 @@ const LeadList = ({
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const [customers, setCustomers] = useState([]);
+  const [colorFilter, setColorFilter] = useState(undefined);
+  const [colorMenu, setColorMenu] = useState(null);
+  const [colorSaving, setColorSaving] = useState(false);
+  const colorSaveLock = useRef(false);
+  const [colorError, setColorError] = useState('');
   const [searchQuery, setSearchQuery] = useState("");
   const [locations, setLocations] = useState([]);
 
@@ -130,11 +141,9 @@ const LeadList = ({
   const [yesterdayChecked, setYesterdayChecked] = useState(false);
   const [dayBeforeChecked, setDayBeforeChecked] = useState(false);
 
-  const [jumpAnchorEl, setJumpAnchorEl] = useState(null);
-  const [jumpInput, setJumpInput] = useState("");
-
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [rowNumberOffset, setRowNumberOffset] = useState(0);
   const limit = 20;
 
   const [filterMenuAnchorEl, setFilterMenuAnchorEl] = useState(null);
@@ -172,16 +181,14 @@ const LeadList = ({
   const [loading, setLoading] = useState(false);
 
   const [filterAgent, setFilterAgent] = useState([]);
-  const [filterDate, setFilterDate] = useState("");
+  const [filterDateFrom, setFilterDateFrom] = useState("");
+  const [filterDateTo, setFilterDateTo] = useState("");
 
   const [openCount, setOpenCount] = useState(0);
   const [wonCount, setWonCount] = useState(0);
   const [lostCount, setLostCount] = useState(0);
 
   const [tagCounts, setTagCounts] = useState({});
-
-  const [jumpMode, setJumpMode] = useState(false);
-  const [jumpOffset, setJumpOffset] = useState(0);
 
   const suppressFetchRef = useRef(false);
 
@@ -407,14 +414,31 @@ const LeadList = ({
   ) => {
     setLoading(true);
     try {
-      const filters = searchValue
-        ? JSON.stringify({ search: searchValue })
-        : "{}";
+      const trimmedSearch = String(searchValue || "").trim();
+      const isLeadNumberSearch = /^\d{1,3}$/.test(trimmedSearch);
+      const isPhonePrefixSearch = /^\d{4,}$/.test(trimmedSearch);
+      const phoneDigits = trimmedSearch.replace(/\D/g, "");
+      const phonePrefix = phoneDigits.length > 10 ? phoneDigits.slice(-10) : phoneDigits;
+      if (isLeadNumberSearch && Number(trimmedSearch) < 1) {
+        setCustomers([]);
+        setTotalMatchingCustomers(0);
+        setTotalPages(1);
+        setCurrentPage(1);
+        setRowNumberOffset(0);
+        setLoading(false);
+        return;
+      }
+      const filters = isLeadNumberSearch || !trimmedSearch
+        ? {}
+        : isPhonePrefixSearch
+          ? { phonePrefix }
+          : { search: trimmedSearch };
+      if (colorFilter !== undefined) filters.rowColor = colorFilter;
 
       const params = {
         page,
-        limit,
-        filters,
+        limit: isLeadNumberSearch ? 1 : limit,
+        filters: JSON.stringify(filters),
         status: filterStatus,
         tags: JSON.stringify(selectedFilters),
         sortBy: sortOrder,
@@ -423,22 +447,20 @@ const LeadList = ({
         userName: loggedInUser?.fullName,
       };
 
+      if (isLeadNumberSearch) params.skip = Number(trimmedSearch) - 1;
+      else if (skip !== null) params.skip = skip;
+
       if (filterAgent.length > 0) {
         params.assignedTo = filterAgent.join(",");
       }
 
-      if (filterDate) {
-        params.createdAt = filterDate;
-      }
-
-      if (skip !== null) {
-        params.skip = skip;
-      }
+      if (filterDateFrom) params.createdAtFrom = filterDateFrom;
+      if (filterDateTo) params.createdAtTo = filterDateTo;
 
       const response = await api.get("/api/customers", { params });
 
       if (reset) {
-        setJumpOffset(skip || 0);
+        setRowNumberOffset(isLeadNumberSearch ? Number(trimmedSearch) - 1 : 0);
         setCustomers(response.data.customers);
         setTotalMatchingCustomers(response.data.totalCustomers);
       } else {
@@ -464,10 +486,7 @@ const LeadList = ({
       return;
     }
 
-    if (!jumpMode) {
-      setJumpOffset(0);
-      fetchCustomers(1, true, searchQuery);
-    }
+    fetchCustomers(1, true, searchQuery);
   }, [
     reloadTrigger,
     loggedInUser,
@@ -475,21 +494,30 @@ const LeadList = ({
     filterStatus,
     selectedFilters,
     sortOrder,
-    filterDate,
+    filterDateFrom,
+    filterDateTo,
+    colorFilter,
     filterAgent,
   ]);
 
-  useEffect(() => {
-    if (jumpMode && jumpOffset >= 0) {
-      fetchCustomers(1, true, searchQuery, jumpOffset);
+  const saveLeadColor = async (rowColor) => {
+    if (!colorMenu || colorSaveLock.current) return;
+    const id = colorMenu.id;
+    colorSaveLock.current = true;
+    setColorSaving(true);
+    setColorError('');
+    try {
+      const { data } = await api.patch(`/api/customers/${id}/color`, { rowColor }, { timeout: 10000 });
+      setCustomers(current => current.map(customer => customer._id === id ? { ...customer, rowColor: data.rowColor } : customer));
+      setColorMenu(null);
+      if (colorFilter !== undefined) fetchCustomers(1, true, searchQuery);
+    } catch (error) {
+      setColorError(error?.response?.data?.message || 'Could not save lead color. Please retry.');
+    } finally {
+      colorSaveLock.current = false;
+      setColorSaving(false);
     }
-  }, [jumpMode, jumpOffset]);
-
-  useEffect(() => {
-    if (jumpMode && !loading) {
-      setJumpMode(false);
-    }
-  }, [loading]);
+  };
 
   const handleScroll = () => {
     const container = listRef.current;
@@ -498,15 +526,11 @@ const LeadList = ({
     if (
       scrollTop + clientHeight >= scrollHeight - 50 &&
       !loadingMore &&
-      currentPage < totalPages
+      currentPage < totalPages &&
+      !/^\d{1,3}$/.test(String(searchQuery).trim())
     ) {
       setLoadingMore(true);
-      fetchCustomers(
-        currentPage + 1,
-        false,
-        searchQuery,
-        jumpOffset + currentPage * limit
-      ).finally(() => setLoadingMore(false));
+      fetchCustomers(currentPage + 1, false, searchQuery).finally(() => setLoadingMore(false));
     }
   };
 
@@ -516,12 +540,18 @@ const LeadList = ({
 
       if (searchQuery)
         params.append("filters", JSON.stringify({ search: searchQuery }));
+      if (colorFilter !== undefined) {
+        const exportFilters = JSON.parse(params.get('filters') || '{}');
+        exportFilters.rowColor = colorFilter;
+        params.set('filters', JSON.stringify(exportFilters));
+      }
       if (filterStatus) params.append("status", filterStatus);
       if (selectedFilters.length > 0)
         params.append("tags", JSON.stringify(selectedFilters));
       if (filterAgent.length > 0)
         params.append("assignedTo", filterAgent.join(","));
-      if (filterDate) params.append("createdAt", filterDate);
+      if (filterDateFrom) params.append("createdAtFrom", filterDateFrom);
+      if (filterDateTo) params.append("createdAtTo", filterDateTo);
 
       const url = `http://localhost:5001/api/customers/export-csv?${params.toString()}`;
 
@@ -550,7 +580,8 @@ const LeadList = ({
     selectedFilters.length > 0 ||
     !!searchQuery ||
     filterAgent.length > 0 ||
-    !!filterDate;
+    !!filterDateFrom ||
+    !!filterDateTo || colorFilter !== undefined;
 
   return (
     <Box
@@ -710,7 +741,7 @@ const LeadList = ({
         </Button>
       </Box>
 
-      <Box sx={{ p: 1, display: "flex", alignItems: "center" }}>
+      <Box sx={{ p: 1, display: "flex", alignItems: "center", gap: 0.25, minWidth: 0 }}>
         <TextField
           fullWidth
           variant="outlined"
@@ -718,70 +749,14 @@ const LeadList = ({
           size="small"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          InputProps={{
-            startAdornment: (
-              <InputAdornment position="start">
-                <SearchIcon sx={{ color: "black", fontSize: "1rem" }} />
-              </InputAdornment>
-            ),
-          }}
-          sx={{ fontSize: "0.8rem" }}
+          sx={{ fontSize: "0.8rem", flex: 1, minWidth: 0 }}
         />
 
-        <IconButton
-          size="small"
-          sx={{ ml: 1 }}
-          onClick={(e) => setJumpAnchorEl(e.currentTarget)}
-        >
-          <JumpIcon />
-        </IconButton>
-
-        <Popover
-          open={Boolean(jumpAnchorEl)}
-          anchorEl={jumpAnchorEl}
-          onClose={() => setJumpAnchorEl(null)}
-          anchorOrigin={{
-            vertical: "bottom",
-            horizontal: "left",
-          }}
-        >
-          <Box sx={{ p: 2, display: "flex", gap: 1 }}>
-            <TextField
-              label="Jump to"
-              variant="outlined"
-              size="small"
-              value={jumpInput}
-              type="number"
-              onChange={(e) => setJumpInput(e.target.value.replace(/\D/g, ""))}
-              sx={{ width: 100 }}
-            />
-            <Button
-              variant="contained"
-              size="small"
-              disabled={!jumpInput || isNaN(jumpInput)}
-              onClick={() => {
-                const jumpIndex = parseInt(jumpInput) - 1;
-                if (jumpIndex >= 0) {
-                  const skip = jumpIndex;
-                  setJumpOffset(skip);
-                  setJumpMode(true);
-                  fetchCustomers(1, true, searchQuery, skip);
-                  if (listRef.current) {
-                    listRef.current.scrollTo({ top: 0, behavior: "smooth" });
-                  }
-                }
-                setJumpAnchorEl(null);
-              }}
-            >
-              Go
-            </Button>
-          </Box>
-        </Popover>
-
-        <Box sx={{ display: "flex", ml: 1 }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 0.25, flex: "0 0 auto" }}>
           <Box
             sx={{
-              width: 42,
+              width: 32,
+              height: 32,
               display: "flex",
               justifyContent: "center",
               alignItems: "center",
@@ -795,7 +770,7 @@ const LeadList = ({
               overlap="circular"
               anchorOrigin={{ vertical: "top", horizontal: "right" }}
               sx={{
-                width: 42,
+                width: 32,
                 display: "flex",
                 justifyContent: "center",
                 "& .MuiBadge-badge": {
@@ -808,7 +783,7 @@ const LeadList = ({
             >
               <IconButton
                 size="small"
-                sx={{ color: "black" }}
+                sx={{ color: "black", width: 32, height: 32, p: 0.25 }}
                 onClick={(e) => setFilterMenuAnchorEl(e.currentTarget)}
               >
                 <FilterList fontSize="small" />
@@ -829,7 +804,7 @@ const LeadList = ({
             ))}
           </Menu>
 
-          <IconButton size="small" sx={{ color: "black" }} onClick={handleSortClick}>
+          <IconButton size="small" sx={{ color: "black", width: 32, height: 32, p: 0.25 }} onClick={handleSortClick}>
             <Sort fontSize="small" />
           </IconButton>
 
@@ -850,11 +825,18 @@ const LeadList = ({
             <MenuItem onClick={() => handleSortSelect("oldest")}>
               Oldest First
             </MenuItem>
+            <Typography sx={{ px: 2, pt: 1, pb: 0.5, fontSize: '0.75rem', color: 'text.secondary', fontWeight: 700 }}>Sort By Color</Typography>
+            <MenuItem selected={colorFilter === undefined} onClick={() => { setColorFilter(undefined); handleSortClose(); }}>All Colors</MenuItem>
+            {LEAD_COLORS.map(({ label, color }) => <MenuItem key={label} selected={colorFilter === color}
+              onClick={() => { setColorFilter(color); handleSortClose(); }}>
+              <Box sx={{ width: 16, height: 16, mr: 1, borderRadius: 0.5, bgcolor: color || '#f0f0f0', border: '1px solid #ccc' }} />
+              {label}
+            </MenuItem>)}
           </Menu>
 
           <IconButton
             size="small"
-            sx={{ color: "black", ml: 1 }}
+            sx={{ color: "black", width: 32, height: 32, p: 0.25 }}
             onClick={handleMoreClick}
             title="More Options"
           >
@@ -865,102 +847,132 @@ const LeadList = ({
             anchorEl={moreAnchorEl}
             open={isMoreMenuOpen}
             onClose={handleMoreClose}
+            anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+            transformOrigin={{ vertical: "top", horizontal: "right" }}
             PaperProps={{
               sx: {
-                bgcolor: "white",
-                boxShadow: 5,
-                color: "black",
-                minWidth: 180,
-                padding: "5px",
-                borderRadius: 1,
+                width: { xs: "min(360px, calc(100vw - 24px))", sm: 360 },
+                maxWidth: "calc(100vw - 24px)",
+                maxHeight: "min(75vh, 520px)",
+                overflowY: "auto",
+                bgcolor: "#fff",
+                boxShadow: "0 12px 32px rgba(15, 23, 42, 0.18)",
+                color: "#17243d",
+                p: 1,
+                border: "1px solid #e2e8f0",
+                borderRadius: 2,
                 "& .MuiMenuItem-root": {
-                  fontSize: "0.8rem",
-                  "&:hover": {
-                    bgcolor: "white",
-                  },
+                  fontSize: "0.9rem",
+                  borderRadius: 1.5,
                 },
                 "& .MuiInputLabel-root": {
-                  color: "black",
+                  color: "#64748b",
                 },
                 "& .MuiOutlinedInput-root": {
-                  color: "black",
+                  color: "#17243d",
+                  borderRadius: 1.5,
                   "& fieldset": {
-                    borderColor: "black",
+                    borderColor: "#cbd5e1",
                   },
                   "&:hover fieldset": {
-                    borderColor: "#ccc",
+                    borderColor: "#94a3b8",
                   },
                   "&.Mui-focused fieldset": {
-                    borderColor: "#ccc",
+                    borderColor: "#1976d2",
                   },
                 },
                 "& .MuiSvgIcon-root": {
-                  color: "black",
+                  color: "#475569",
                 },
                 "& .MuiCheckbox-root": {
-                  color: "black",
+                  color: "#64748b",
                 },
               },
             }}
           >
             {isManager && (
-              <MenuItem
-                onClick={() => {
-                  handleMoreClose();
-                  handleDownloadCSV();
-                }}
-              >
-                Download CSV
-                <DownloadIcon fontSize="small" style={{ marginLeft: 8 }} />
-              </MenuItem>
+              <Box sx={{ px: 0.5, pt: 0.25, display: "flex", alignItems: "center", gap: 1 }}>
+                <MenuItem
+                  onClick={() => {
+                    handleMoreClose();
+                    handleDownloadCSV();
+                  }}
+                  sx={{ minHeight: 40, px: 1, flex: "1 1 0", minWidth: 0, justifyContent: "space-between", fontWeight: 650 }}
+                >
+                  Download CSV
+                  <DownloadIcon fontSize="small" sx={{ ml: 1, flexShrink: 0 }} />
+                </MenuItem>
+                <FormControl size="small" sx={{ flex: "1 1 0", minWidth: 0 }}>
+                  <InputLabel>Expert filter</InputLabel>
+                  <Select
+                    label="Expert filter"
+                    multiple
+                    value={filterAgent}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setFilterAgent(
+                        typeof value === "string" ? value.split(",") : value
+                      );
+                    }}
+                    renderValue={(selected) => selected.join(", ")}
+                  >
+                    {employees.map((emp) => (
+                      <MenuItem key={emp._id} value={emp.fullName}>
+                        <Checkbox checked={filterAgent.includes(emp.fullName)} />
+                        {emp.fullName}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              </Box>
             )}
 
-            {isManager && (
-              <MenuItem disableGutters>
-                <Box width={180}>
-                  <FormControl size="small" fullWidth>
-                    <InputLabel>Experts</InputLabel>
-                    <Select
-                      label="Experts"
-                      multiple
-                      value={filterAgent}
-                      onChange={(e) => {
-                        const value = e.target.value;
-                        setFilterAgent(
-                          typeof value === "string" ? value.split(",") : value
-                        );
-                      }}
-                      renderValue={(selected) => selected.join(", ")}
-                    >
-                      {employees.map((emp) => (
-                        <MenuItem key={emp._id} value={emp.fullName}>
-                          <Checkbox checked={filterAgent.includes(emp.fullName)} />
-                          {emp.fullName}
-                        </MenuItem>
-                      ))}
-                    </Select>
-                  </FormControl>
-                </Box>
-              </MenuItem>
-            )}
-
-            <MenuItem disableGutters>
-              <Box width={180}>
+            <Box sx={{ px: 0.5, py: 0.75 }}>
+              <Typography variant="caption" sx={{ display: "block", mb: 0.75, color: "#64748b", fontWeight: 700, letterSpacing: 0.2 }}>
+                Filter by created date
+              </Typography>
+              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 1 }}>
                 <TextField
+                  label="From date"
                   type="date"
                   size="small"
                   fullWidth
-                  value={filterDate}
+                  value={filterDateFrom}
+                  inputProps={{ max: filterDateTo || undefined }}
                   onChange={(e) => {
-                    setFilterDate(e.target.value);
+                    const nextFrom = e.target.value;
+                    setFilterDateFrom(nextFrom);
+                    if (filterDateTo && nextFrom > filterDateTo) setFilterDateTo(nextFrom);
                   }}
+                  InputLabelProps={{ shrink: true }}
+                />
+                <TextField
+                  label="To date"
+                  type="date"
+                  size="small"
+                  fullWidth
+                  value={filterDateTo}
+                  inputProps={{ min: filterDateFrom || undefined }}
+                  onChange={(e) => {
+                    const nextTo = e.target.value;
+                    if (!filterDateFrom || nextTo >= filterDateFrom) setFilterDateTo(nextTo);
+                  }}
+                  InputLabelProps={{ shrink: true }}
                 />
               </Box>
-            </MenuItem>
+            </Box>
           </Menu>
         </Box>
       </Box>
 
+      {colorError && <Alert severity="error" onClose={() => setColorError('')}>{colorError}</Alert>}
+      <Menu anchorEl={colorMenu?.anchor || null} open={Boolean(colorMenu)} onClose={() => { if (!colorSaving) setColorMenu(null); }}>
+        {LEAD_COLORS.map(({ label, color }) => <MenuItem key={label} disabled={colorSaving}
+          onClick={() => saveLeadColor(color)}>
+          <Box sx={{ width: 16, height: 16, mr: 1, borderRadius: 0.5, bgcolor: color || '#f0f0f0', border: '1px solid #ccc' }} />
+          {color ? label : 'Remove Color'}
+        </MenuItem>)}
+      </Menu>
       <Box ref={listRef} onScroll={handleScroll} sx={{ flex: 1, overflowY: "auto" }}>
         {loading && customers.length === 0 ? (
           <Box
@@ -992,6 +1004,8 @@ const LeadList = ({
                 py: 0.5,
                 borderBottom: "1px solid #e0e0e0",
                 cursor: "pointer",
+                background: customer.rowColor ? `linear-gradient(135deg, ${customer.rowColor} 0%, #fff 100%)` : undefined,
+                boxShadow: customer._id === selectedCustomerId ? 'inset 3px 0 #1976d2' : undefined,
                 backgroundColor:
                   customer._id === selectedCustomerId ? "#e0f7fa" : "inherit",
                 ":hover": {
@@ -1013,14 +1027,14 @@ const LeadList = ({
                   borderRadius: "4px",
                 }}
               >
-                {jumpOffset + index + 1}
+                {rowNumberOffset + index + 1}
               </Typography>
 
+              <Box sx={{ position: 'relative', mr: 1 }}>
               <Avatar
                 sx={{
                   bgcolor: "black",
                   color: "white",
-                  mr: 1,
                   width: 30,
                   height: 30,
                   fontSize: "0.8rem",
@@ -1028,6 +1042,12 @@ const LeadList = ({
               >
                 {getInitials(customer.name)}
               </Avatar>
+              <IconButton size="small" aria-label={`Set lead color for ${customer.name}`} disabled={colorSaving}
+                onClick={(event) => { event.stopPropagation(); setColorMenu({ anchor: event.currentTarget, id: customer._id }); }}
+                sx={{ position: 'absolute', bottom: -8, left: -5, width: 20, height: 20, p: 0.25, bgcolor: '#fff', border: '1px solid #cbd5e1' }}>
+                <FormatColorFillIcon sx={{ fontSize: 13 }} />
+              </IconButton>
+              </Box>
 
               <Box sx={{ flex: 1 }}>
                 <Box
