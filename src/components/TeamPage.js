@@ -3,7 +3,7 @@ import {
  Box, Typography, Button, TextField, Table, TableHead,
  TableRow, TableCell, TableBody, Paper, Autocomplete,
  Dialog, DialogTitle, DialogContent, DialogActions, IconButton,
- Stack, CircularProgress, Tooltip, TableContainer
+ Stack, CircularProgress, Tooltip, TableContainer, TablePagination
 } from "@mui/material";
 import DeleteIcon from "@mui/icons-material/Delete";
 import {
@@ -217,6 +217,15 @@ const TeamPage = ({ managerId: managerIdProp }) => {
  const orderDetailsAbort = useRef(null);
  const [orderDetailsDates, setOrderDetailsDates] = useState(currentOrderDetailsDates);
  const [orderDetailsAgent, setOrderDetailsAgent] = useState("");
+ const [taggedOrdersOpen, setTaggedOrdersOpen] = useState(false);
+ const [taggedOrdersAgent, setTaggedOrdersAgent] = useState("");
+ const [taggedOrders, setTaggedOrders] = useState([]);
+ const [taggedOrdersTotal, setTaggedOrdersTotal] = useState(0);
+ const [taggedOrdersPage, setTaggedOrdersPage] = useState(0);
+ const [taggedOrdersLoading, setTaggedOrdersLoading] = useState(false);
+ const [taggedOrdersError, setTaggedOrdersError] = useState("");
+ const taggedOrdersRequestId = useRef(0);
+ const taggedOrdersAbort = useRef(null);
  const orderDetailsRows = (orderDetails?.agents || []).filter(row =>
    row.totalOrders > 0 && (!orderDetailsAgent || row.agentName === orderDetailsAgent)
  );
@@ -231,7 +240,52 @@ const TeamPage = ({ managerId: managerIdProp }) => {
  useEffect(() => () => {
    orderDetailsRequestId.current += 1;
    orderDetailsAbort.current?.abort();
+   taggedOrdersRequestId.current += 1;
+   taggedOrdersAbort.current?.abort();
  }, []);
+
+ const openTaggedOrders = async (agentName, page = 0) => {
+   if (!selectedLeaderId || !agentName) return;
+   const requestId = ++taggedOrdersRequestId.current;
+   taggedOrdersAbort.current?.abort();
+   const controller = new AbortController();
+   taggedOrdersAbort.current = controller;
+   setTaggedOrdersAgent(agentName);
+   setTaggedOrdersPage(page);
+   setTaggedOrders([]);
+   setTaggedOrdersError("");
+   setTaggedOrdersLoading(true);
+   setTaggedOrdersOpen(true);
+   try {
+     const { data } = await api.get("/api/team/order-details", {
+       params: {
+         leaderId: selectedLeaderId,
+         from: orderDetails?.startDate || orderDetailsDates.from,
+         to: orderDetails?.endDate || orderDetailsDates.to,
+         detailsAgent: agentName,
+         page,
+       },
+       signal: controller.signal,
+       timeout: 25000,
+     });
+     if (requestId === taggedOrdersRequestId.current) {
+       setTaggedOrders(data.orders || []);
+       setTaggedOrdersTotal(Number(data.total) || 0);
+     }
+   } catch (error) {
+     if (requestId === taggedOrdersRequestId.current && !controller.signal.aborted) {
+       setTaggedOrdersError(error?.response?.data?.message || "Could not load tagged orders. Please retry.");
+     }
+   } finally {
+     if (requestId === taggedOrdersRequestId.current) setTaggedOrdersLoading(false);
+   }
+ };
+
+ const closeTaggedOrders = () => {
+   taggedOrdersRequestId.current += 1;
+   taggedOrdersAbort.current?.abort();
+   setTaggedOrdersOpen(false);
+ };
 
  const openOrderDetails = async (dates = orderDetailsDates) => {
    if (!selectedLeaderId) return;
@@ -893,6 +947,7 @@ const TeamPage = ({ managerId: managerIdProp }) => {
                    <TableCell align="right">Lead Management</TableCell>
                    <TableCell align="right">Tagged orders</TableCell>
                    <TableCell align="right">Total orders</TableCell>
+                   <TableCell align="right">Details</TableCell>
                  </TableRow></TableHead>
                  <TableBody>
                    {orderDetailsRows.map(row => <TableRow key={row.agentName} hover>
@@ -900,14 +955,19 @@ const TeamPage = ({ managerId: managerIdProp }) => {
                      <TableCell align="right">{formatOrderCount(row.leadManagementOrders)}</TableCell>
                      <TableCell align="right">{taggedOrderValue(row.onlineSalesSheetOrders, row.onlineSalesSheetAmount)}</TableCell>
                      <TableCell align="right" sx={{ fontWeight: 700 }}>{formatOrderCount(row.totalOrders)}</TableCell>
+                     <TableCell align="right"><Button size="small" variant="outlined" disabled={!row.onlineSalesSheetOrders}
+                       onClick={() => openTaggedOrders(row.agentName)} sx={{ textTransform: "none", borderRadius: 2 }}>
+                       View
+                     </Button></TableCell>
                    </TableRow>)}
                    {orderDetailsRows.length > 0 && <TableRow sx={{ bgcolor: "#f8fafc", "& .MuiTableCell-root": { fontWeight: 800 } }}>
                      <TableCell>Total</TableCell>
                      <TableCell align="right">{formatOrderCount(orderDetailsTotals.leadManagementOrders)}</TableCell>
                      <TableCell align="right">{taggedOrderValue(orderDetailsTotals.onlineSalesSheetOrders, orderDetailsTotals.onlineSalesSheetAmount)}</TableCell>
                      <TableCell align="right">{formatOrderCount(orderDetailsTotals.totalOrders)}</TableCell>
+                     <TableCell />
                    </TableRow>}
-                   {!orderDetailsRows.length && <TableRow><TableCell colSpan={4} align="center" sx={{ py: "40px !important" }}>
+                   {!orderDetailsRows.length && <TableRow><TableCell colSpan={5} align="center" sx={{ py: "40px !important" }}>
                      <Typography fontWeight={600} color="text.secondary">No orders found</Typography>
                      <Typography variant="body2" color="text.secondary">Try another date range or select All agents.</Typography>
                    </TableCell></TableRow>}
@@ -920,6 +980,52 @@ const TeamPage = ({ managerId: managerIdProp }) => {
        <DialogActions>
          <Button onClick={closeOrderDetails}>Close</Button>
        </DialogActions>
+     </Dialog>
+
+     <Dialog open={taggedOrdersOpen} onClose={closeTaggedOrders} fullWidth maxWidth="md"
+       PaperProps={{ sx: { borderRadius: 3, m: { xs: 1, sm: 3 }, width: "100%" } }}
+       aria-labelledby="tagged-orders-title">
+       <DialogTitle id="tagged-orders-title" sx={{ display: "flex", alignItems: "center", gap: 1.5, fontWeight: 800, color: "#0f172a", py: 2 }}>
+         <LocalOfferOutlined sx={{ color: "#15803d" }} />
+         Tagged orders — {taggedOrdersAgent}
+         <IconButton aria-label="Close tagged orders" onClick={closeTaggedOrders} sx={{ ml: "auto" }}><Close /></IconButton>
+       </DialogTitle>
+       <DialogContent dividers sx={{ p: { xs: 1, sm: 2 } }}>
+         {taggedOrdersLoading ? <Stack alignItems="center" spacing={2} sx={{ py: 4 }}>
+           <CircularProgress size={28} /><Typography color="text.secondary">Loading tagged orders…</Typography>
+         </Stack> : taggedOrdersError ? <Stack spacing={2} sx={{ py: 2 }}>
+           <Typography color="error">{taggedOrdersError}</Typography>
+           <Button onClick={() => openTaggedOrders(taggedOrdersAgent, taggedOrdersPage)} sx={{ alignSelf: "flex-start" }}>Retry</Button>
+         </Stack> : <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2.5, borderColor: "#e2e8f0", maxHeight: "65vh" }}>
+           <Table size="small" stickyHeader aria-label={`${taggedOrdersAgent} tagged orders`}>
+             <TableHead><TableRow>
+               <TableCell sx={{ bgcolor: "#f8fafc", fontWeight: 700 }}>Date</TableCell>
+               <TableCell sx={{ bgcolor: "#f8fafc", fontWeight: 700 }}>Customer</TableCell>
+               <TableCell sx={{ bgcolor: "#f8fafc", fontWeight: 700 }}>Phone</TableCell>
+               <TableCell sx={{ bgcolor: "#f8fafc", fontWeight: 700 }}>Order ID</TableCell>
+             </TableRow></TableHead>
+             <TableBody>
+               {taggedOrders.map((order, index) => <TableRow key={`${order.orderId}-${index}`} hover>
+                 <TableCell>{order.date ? new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric" }).format(new Date(order.date)) : "—"}</TableCell>
+                 <TableCell>{order.customerName || "—"}</TableCell>
+                 <TableCell>{order.phone || "—"}</TableCell>
+                 <TableCell sx={{ fontWeight: 700 }}>{order.orderId || "—"}</TableCell>
+               </TableRow>)}
+               {!taggedOrdersTotal && <TableRow><TableCell colSpan={4} align="center" sx={{ py: 4, color: "text.secondary" }}>No tagged orders found for this agent in the selected date range.</TableCell></TableRow>}
+             </TableBody>
+           </Table>
+         </TableContainer>}
+         {!taggedOrdersLoading && !taggedOrdersError && taggedOrdersTotal > 0 && <TablePagination
+           component="div"
+           count={taggedOrdersTotal}
+           page={taggedOrdersPage}
+           rowsPerPage={100}
+           rowsPerPageOptions={[100]}
+           onPageChange={(_, page) => openTaggedOrders(taggedOrdersAgent, page)}
+           labelRowsPerPage="Orders per page"
+         />}
+       </DialogContent>
+       <DialogActions><Button onClick={closeTaggedOrders}>Close</Button></DialogActions>
      </Dialog>
 
 
